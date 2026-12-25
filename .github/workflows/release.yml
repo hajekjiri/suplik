@@ -56,7 +56,7 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-latest, file: Suplik.exe }
-          - { name: macOS, os: macos-latest, file: Suplik-Mac.zip, targets: x86_64-apple-darwin aarch64-apple-darwin }
+          - { name: macOS, os: macos-latest, file: Suplik-Mac.dmg, targets: x86_64-apple-darwin aarch64-apple-darwin }
           - { name: Linux, os: ubuntu-22.04, file: Suplik-Linux.AppImage }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -112,7 +112,7 @@ jobs:
           SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           gh release create "v$VERSION" --prerelease --target "$SHA" --title "Šuplík $VERSION" --notes-file dist/notes.md \
-            dist/Suplik.exe dist/Suplik-Mac.zip dist/Suplik-Linux.AppImage dist/update.json dist/update.json.sig
+            dist/Suplik.exe dist/Suplik-Mac.dmg dist/Suplik-Linux.AppImage dist/update.json dist/update.json.sig
   smoke-test:
     name: Smoke test (${{ matrix.name }})
     needs: [prepare, sign]
@@ -121,7 +121,7 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-latest, file: Suplik.exe }
-          - { name: macOS, os: macos-latest, file: Suplik-Mac.zip }
+          - { name: macOS, os: macos-latest, file: Suplik-Mac.dmg }
           - { name: Linux, os: ubuntu-24.04, file: Suplik-Linux.AppImage }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -143,7 +143,7 @@ jobs:
           python3 -m venv venv && . venv/$([ "$RUNNER_OS" = Windows ] && echo Scripts || echo bin)/activate && pip install -q pillow==12.0.0
           case "$RUNNER_OS" in
             Windows) mv "old/$FILE" "old/Šuplík.exe"; python tools/smoke_test.py "old/Šuplík.exe" "$VERSION" ;;
-            macOS) ditto -x -k "old/$FILE" old; python tools/smoke_test.py "old/Šuplík.app" "$VERSION" ;;
+            macOS) hdiutil attach -quiet -nobrowse -mountpoint volume "old/$FILE"; ditto "volume/Šuplík.app" "old/Šuplík.app"; hdiutil detach -quiet volume; python tools/smoke_test.py "old/Šuplík.app" "$VERSION" ;;
             Linux) xvfb-run -a -s '-screen 0 1300x880x24' dbus-run-session -- python tools/smoke_test.py "old/$FILE" "$VERSION" ;;
           esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

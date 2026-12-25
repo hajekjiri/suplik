@@ -93,9 +93,10 @@ pub fn place() -> Result<Place, String> {
     let exe = if cfg!(target_os = "linux") { std::env::var_os("APPIMAGE").map(PathBuf::from).ok_or("Not running as an AppImage.")? } else { std::env::current_exe().map_err(|e| e.to_string())? };
     let current = if cfg!(target_os = "macos") { exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).ok_or("Not running as an app bundle.")?.to_path_buf() } else { exe };
     // macOS runs freshly downloaded apps from a read-only temporary folder until they are moved.
-    if current.to_string_lossy().contains("/AppTranslocation/") { return Err("MOVE_APP".into()) }
     let probe = beside(&current, "probe");
-    File::create(&probe).map_err(|_| "The program folder is not writable.")?;
+    // An app opened right from its disk image has to be moved first as well.
+    let image = cfg!(target_os = "macos") && current.starts_with("/Volumes");
+    File::create(&probe).map_err(|_| if image { "MOVE_APP" } else { "The program folder is not writable." })?;
     let _ = std::fs::remove_file(probe);
     Ok(Place { current })
 }
@@ -155,15 +156,20 @@ pub fn install(version: Option<&str>) -> Result<PathBuf, String> {
 }
 #[cfg(target_os = "macos")]
 fn prepare(down: &Path, new: &Path) -> Result<(), String> {
-    let run = |c: &str, a: &[&std::ffi::OsStr]| std::process::Command::new(c).args(a).status().is_ok_and(|s| s.success());
-    if !run("/usr/bin/ditto", &["-x".as_ref(), "-k".as_ref(), down.as_ref(), new.as_ref()]) { return Err("The downloaded archive cannot be unpacked.".into()) }
-    let app = std::fs::read_dir(new).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "app")).ok_or("The archive contains no app.")?;
-    if !run("/usr/bin/codesign", &["--verify".as_ref(), "--deep".as_ref(), app.as_ref()]) { return Err("The new app is damaged.".into()) }
-    let tmp = new.with_extension("unpacked");
-    remove(&tmp);
-    std::fs::rename(&app, &tmp).map_err(|e| e.to_string())?;
-    remove(new);
-    std::fs::rename(&tmp, new).map_err(|e| e.to_string())
+    let run = |c: &str, a: &[&std::ffi::OsStr]| std::process::Command::new(c).args(a).stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    let volume = new.with_extension("volume");
+    std::fs::create_dir_all(&volume).map_err(|e| e.to_string())?;
+    if !run("/usr/bin/hdiutil", &["attach".as_ref(), "-nobrowse".as_ref(), "-readonly".as_ref(), "-noautoopen".as_ref(), "-mountpoint".as_ref(), volume.as_ref(), down.as_ref()]) {
+        remove(&volume);
+        return Err("The downloaded disk image cannot be opened.".into());
+    }
+    let app = std::fs::read_dir(&volume).ok().and_then(|d| d.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "app")));
+    let copied = app.is_some_and(|app| run("/usr/bin/ditto", &[app.as_ref(), new.as_ref()]));
+    let _ = run("/usr/bin/hdiutil", &["detach".as_ref(), "-force".as_ref(), volume.as_ref()]);
+    let _ = std::fs::remove_dir(&volume); // only an empty folder, never the contents of a volume still mounted
+    if !copied { return Err("The app cannot be copied from the disk image.".into()) }
+    if !run("/usr/bin/codesign", &["--verify".as_ref(), "--deep".as_ref(), new.as_ref()]) { return Err("The new app is damaged.".into()) }
+    Ok(())
 }
 #[cfg(not(target_os = "macos"))]
 fn prepare(down: &Path, new: &Path) -> Result<(), String> {

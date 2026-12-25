@@ -28,7 +28,7 @@ Klávesy `1` až `9` přidají naposledy použitý štítek, šipky přecházej�
 Šuplík není podepsaný placeným certifikátem, takže vás počítač při prvním spuštění bude varovat.
 
 - **Windows 10 a 11:** otevřete `Suplik.exe`, klikněte na *Další informace* a *Přesto spustit*. Nic se neinstaluje.
-- **macOS 13 a novější, Apple i Intel:** rozbalte `Suplik-Mac.zip` a aplikaci otevřete. Potom ji v Nastavení systému, v části Soukromí a zabezpečení, povolte tlačítkem *Přesto otevřít*.
+- **macOS 13 a novější, Apple i Intel:** otevřete `Suplik-Mac.dmg`, přetáhněte Šuplík do složky Aplikace a otamtud ho spusťte. Potom ho v Nastavení systému, v části Soukromí a zabezpečení, povolte tlačítkem *Přesto otevřít*.
 - **Linux, x86-64:** povolte souboru `Suplik-Linux.AppImage` spouštění a otevřete ho. Potřebuje FUSE (balíček `fuse3`), nebo volbu `--appimage-extract-and-run`.
 
 ## Jak je postavený

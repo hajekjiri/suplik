@@ -11,6 +11,7 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 ### Changed
 
 - Nové verze se hledají a stahují z GitHubu.
+- Na Macu se Šuplík stahuje jako obraz disku (DMG), ze kterého se přetáhne do složky Aplikace.
 
 ### Fixed
 

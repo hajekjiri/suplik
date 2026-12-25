@@ -17,3 +17,7 @@ for s, d in zip(sizes, data):
     head += struct.pack('<BBBBHHII', s % 256, s % 256, 0, 0, 1, 32, len(d), off); off += len(d)
 open(sys.argv[2], 'wb').write(head + b''.join(data))
 P
+# Background of the macOS disk image, normal and Retina size in one file
+sips -s format png -Z 660 src-tauri/dmg/background.svg --out "$t/bg.png" >/dev/null
+sips -s format png -Z 1320 src-tauri/dmg/background.svg --out "$t/bg@2x.png" >/dev/null
+tiffutil -cathidpicheck "$t/bg.png" "$t/bg@2x.png" -out src-tauri/dmg/background.tiff 2>/dev/null

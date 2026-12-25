@@ -9,7 +9,13 @@ case "$(uname -s)" in
     "${tauri[@]}" build --bundles app --target universal-apple-darwin
     app="target/universal-apple-darwin/release/bundle/macos/Šuplík.app"
     codesign --verify --deep --strict "$app"
-    ditto -c -k --keepParent "$app" "$out" ;;
+    # dmgbuild writes the window layout itself, so it needs neither Finder nor a screen.
+    python3 -m venv target/dmgbuild && target/dmgbuild/bin/pip install -q dmgbuild==2.0.0
+    for attempt in 1 2 3; do # hdiutil is sometimes "busy" on build machines
+      target/dmgbuild/bin/dmgbuild -s dmg/settings.py -D app="$app" -D here="$PWD/dmg" Šuplík "$out" && break
+      [ "$attempt" = 3 ] && exit 1; sleep 5
+    done
+    hdiutil verify -quiet "$out" ;;
   Linux)
     rm -rf target/release/bundle
     "${tauri[@]}" build --bundles appimage

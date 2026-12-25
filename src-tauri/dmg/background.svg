@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 440" font-family="Avenir Next" text-anchor="middle">
+<rect width="660" height="440" fill="#eef2ef"/>
+<text x="330" y="62" font-size="25" font-weight="700" fill="#17302a">Přetáhněte Šuplík do složky Aplikace</text>
+<text x="330" y="90" font-size="15" fill="#4d675f">Potom ho otamtud otevřete.</text>
+<ellipse cx="180" cy="277" rx="62" ry="5" fill="#17302a" opacity=".16"/><ellipse cx="480" cy="277" rx="62" ry="5" fill="#17302a" opacity=".16"/>
+<path d="M268 206q62-42 116-8" fill="none" stroke="#1d6a5a" stroke-width="7" stroke-linecap="round"/>
+<path d="M366 180l22 20-28 9" fill="none" stroke="#1d6a5a" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect y="276" width="660" height="164" fill="#d98e4a"/>
+<rect y="276" width="660" height="12" fill="#b86f33"/>
+<path d="M0 326q165-9 330 0t330 0M0 402q165 9 330 0t330 0" fill="none" stroke="#c97f3d" stroke-width="2"/>
+<rect x="262" y="352" width="136" height="48" rx="9" fill="#b86f33"/><rect x="262" y="348" width="136" height="48" rx="9" fill="#fff6e6"/>
+<text x="330" y="380" font-size="21" font-weight="700" fill="#4a2c10">Šuplík</text>
+</svg>
