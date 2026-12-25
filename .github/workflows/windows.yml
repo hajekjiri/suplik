@@ -19,7 +19,12 @@ jobs:
             src-tauri/target
           key: win-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: win-
+      # Překlad zvlášť, aby bylo poznat, jestli se jen překládá, nebo některý test visí.
+      - name: Přeložit testy
+        working-directory: src-tauri
+        run: cargo test --no-run
       - name: Testy včetně Koše
+        timeout-minutes: 5
         working-directory: src-tauri
         run: cargo test -- --include-ignored
       - name: Sestavit
