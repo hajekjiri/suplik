@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use serde_json::{Value, json};
 use std::sync::Arc;
-use suplik::{api, library::Library, thumbs};
+use suplik::{api, library::Library, thumbs, update};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -22,9 +22,14 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
             tauri_plugin_opener::reveal_item_in_dir(&f.path).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
-        // Adresa je pevně v programu, ne ze serveru, aby nikoho nešlo poslat jinam.
+        "update_install" => {
+            let program = update::install()?;
+            update::relaunch(&program).map_err(|e| e.to_string())?;
+            app.exit(0);
+            Ok(Value::Null)
+        }
         "download_page" => {
-            tauri_plugin_opener::open_url("https://suplik.jirihajek.eu", None::<&str>).map_err(|e| e.to_string())?;
+            tauri_plugin_opener::open_url(update::PAGE, None::<&str>).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
         _ => api::call(&state.lib, &cmd, args),
@@ -32,6 +37,13 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
 }
 
 fn main() {
+    update::wait_for_old();
+    // Aktualizace bez okna, hlavně pro zkoušení: suplik --aktualizovat
+    if std::env::args().any(|a| a == "--aktualizovat") {
+        let done = update::install().and_then(|p| update::relaunch(&p).map_err(|e| e.to_string()));
+        if let Err(e) = &done { eprintln!("{e}") }
+        std::process::exit(done.is_err().into());
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") { let _ = w.unminimize(); let _ = w.set_focus(); }
@@ -56,6 +68,8 @@ fn main() {
             let home = app.path().home_dir()?.to_string_lossy().to_string();
             let lib = suplik::open(&data, &home)?;
             lib.start();
+            // Když nová verze vydrží běžet, předchozí už není potřeba.
+            std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(10)); update::clean() });
             thumbs::prepare(lib.clone(), data.join("nahledy"));
             app.manage(App { lib, pool: thumbs::Pool::start(), thumbs: data.join("nahledy") });
             Ok(())

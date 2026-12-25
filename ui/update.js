@@ -1,5 +1,4 @@
-// Kontrola nových verzí. Stáhne jeden veřejný soubor a porovná čísla; nic o člověku ani o fotkách neposílá.
-const URL_VERSIONS = 'https://suplik.jirihajek.eu/verze.json'
+// Kdy se ptát na novou verzi a kdy ji ukázat. Samotné stažení, ověření podpisu a výměnu dělá jádro (update.rs).
 const DAY = 24 * 3600 * 1000, WEEK = 7 * DAY
 
 const parts = v => /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/.exec(v)?.slice(1).map(Number)
@@ -10,10 +9,9 @@ export function newer(a, b) {
   const i = x.findIndex((n, k) => n !== y[k])
   return i >= 0 && x[i] > y[i]
 }
-/** Vezme ze souboru jen to, co se ukazuje, a jen v očekávané podobě. */
-export function read(json, os) {
-  const e = json?.[os]
-  if (!e || !parts(e.version)) throw new Error('Soubor s verzemi nemá očekávanou podobu.')
+/** Vezme jen to, co se ukazuje, a jen v očekávané podobě. */
+export function read(e) {
+  if (!parts(e?.version)) throw new Error('Popis verze nemá očekávanou podobu.')
   return { version: e.version, notes: (Array.isArray(e.notes) ? e.notes : []).filter(n => typeof n === 'string').slice(0, 8).map(n => n.slice(0, 200)) }
 }
 
@@ -31,8 +29,4 @@ export function known(current, ignoreSnooze = false) {
   return { version: u.version, notes: u.notes ?? [] }
 }
 export const due = () => enabled() && !(Math.abs(Date.now() - (load().checked ?? 0)) < DAY)
-export async function check(os) {
-  const r = await fetch(URL_VERSIONS, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(10000) })
-  if (!r.ok) throw new Error(`Server odpověděl ${r.status}.`)
-  save({ ...read(await r.json(), os), checked: Date.now() })
-}
+export async function check(call) { save({ ...read(await call('update_check')), checked: Date.now() }) }

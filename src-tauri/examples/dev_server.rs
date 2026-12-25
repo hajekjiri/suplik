@@ -26,7 +26,7 @@ fn main() {
                 let r = match cmd {
                     // Ani tlačítko „celý počítač“ ve vývoji neleze mimo zadanou složku.
                     "pick_folder" | "whole" => api::call(&lib, "add_folder", json!({ "path": pick })).map(|_| json!(true)),
-                    "reveal" | "download_page" => Ok(Value::Null),
+                    "reveal" | "download_page" | "update_install" => Ok(Value::Null),
                     _ => api::call(&lib, cmd, args),
                 };
                 match r { Ok(v) => (200, "application/json", v.to_string().into_bytes()), Err(e) => (500, "text/plain", e.into_bytes()) }

@@ -11,7 +11,7 @@
 - **Navrhuje štítky** podle složky, místa a měsíce focení. Místo pozná bez internetu a pojmenuje ho česky.
 - **Rychle najde i staré fotky.** Vpravo je časová osa s roky a měsíci, stačí kliknout nebo táhnout.
 - **Bez vás na fotky nesahá.** Neupravuje je a nikam je neposílá. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
-- **Řekne o nové verzi.** Jednou denně si přečte veřejný soubor s čísly verzí, nic o vás ani o fotkách přitom neposílá. V Nápovědě to jde vypnout.
+- **Aktualizuje se jedním kliknutím.** Jednou denně se podívá na GitHub, jestli nevyšla nová verze. Nic o vás ani o fotkách přitom neposílá a v Nápovědě to jde vypnout.
 - **Zobrazí i fotky z iPhonu (HEIC) a RAW** bez doplňků do systému.
 - **Je rychlý.** 20 000 fotek projde poprvé za 0,3 s a příště za 0,04 s (měřeno na MacBooku s malými JPEG).
 
@@ -43,12 +43,14 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 | `src-tauri/src/thumbs.rs` | náhledy |
 | `src-tauri/src/raw.rs` | hotový náhled a údaje ze souborů RAW |
 | `src-tauri/src/places.rs` | souřadnice na název města |
+| `src-tauri/src/update.rs` | stažení, ověření a výměna za novou verzi |
 | `src-tauri/src/rules.rs` | co je fotka, co se přeskakuje, návrh štítku podle složky |
 
 - **Cache.** Fotka se stejnou cestou, velikostí a časem se znovu nečte. Změny hlásí systém, pro jistotu se vše projde při spuštění a pak každých 30 minut.
 - **Přesuny.** Přesunutá fotka se pozná podle velikosti a času, takže jí štítky zůstanou.
 - **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
 - **Cloud.** Fotky uložené jen v OneDrive nebo iCloudu se samy nestahují.
+- **Aktualizace.** U každého vydání je popis s otisky souborů a podpis Ed25519. Program přijme jen to, co podpisu a otisku odpovídá, a když se výměna nepovede, zůstane původní verze.
 - **HEIC** dekóduje na Macu systém, jinde přibalený [heifer](https://github.com/HarpeLm/Heifer).
 - **Data** jsou ve Windows v `%LOCALAPPDATA%\cz.suplik.app`, na Macu v `~/Library/Application Support/cz.suplik.app`, v Linuxu v `~/.local/share/cz.suplik.app`.
 
@@ -79,6 +81,12 @@ Linux, v Dockeru, z kořene projektu:
 
 ```bash
 sh tools/build_linux.sh
+```
+
+Celé vydání na GitHub, s podpisovým klíčem v `~/.config/suplik/podpis.key`:
+
+```bash
+sh tools/release.sh
 ```
 
 Rozhraní v prohlížeči na http://127.0.0.1:4173:

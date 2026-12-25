@@ -1,6 +1,7 @@
 //! Jediné místo, kudy okno mluví s jádrem. Používá ho aplikace i vývojový server.
 use crate::db::Filter;
 use crate::library::Library;
+use crate::update;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -20,7 +21,6 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
             Ok(json!({
                 "overview": overview, "configured": lib.configured(), "whole": lib.whole(), "folders": lib.folders(), "excluded": lib.excluded(),
                 "min_size": lib.min_size(), "onboarded": lib.ui().get::<bool>("onboarded").unwrap_or(false), "version": env!("CARGO_PKG_VERSION"), "mac": cfg!(target_os = "macos"),
-                "os": if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "mac" } else { "linux" },
             }))
         }
         "list" => read!(lib.ui().list(&a.filter)),
@@ -63,6 +63,13 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
         }
         "unhide_folder" => edit(lib, "excluded", |l| l.retain(|p| *p != a.path)),
         "min_size" => settings(lib, |l| l.db().set("min_size", &a.n.max(0))),
+        "update_check" => {
+            let m = update::latest()?;
+            // Dokud pro tenhle systém soubor není, nová verze se nenabízí.
+            let version = if m.files.contains_key(update::os()) { m.version } else { env!("CARGO_PKG_VERSION").into() };
+            Ok(json!({ "version": version, "notes": m.notes }))
+        }
+        "update_progress" => { let (done, all) = *update::PROGRESS.lock().unwrap(); Ok(json!({ "done": done, "all": all })) }
         "rescan" => { lib.rescan(); Ok(Value::Null) }
         _ => Err(format!("Neznámý příkaz {cmd}")),
     }

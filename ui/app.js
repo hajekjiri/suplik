@@ -89,19 +89,38 @@ function updateCard() {
 }
 function updateDialog(u) {
   openDialog(h('h2', `Nová verze ${u.version}`), u.notes.length ? [h('h3', 'Co je nového'), h('ul', u.notes.map(n => h('li', n)))] : null,
-    h('h3', 'Jak na to'), h('ol', h('li', 'Stáhněte novou verzi ze stránky, která se otevře.'), h('li', 'Zavřete tenhle Šuplík.'), h('li', 'Otevřete ten nový. Štítky zůstanou.')),
-    foot(h('button.second', { onclick: closeDialog }, 'Teď ne'), h('button.primary', { onclick: guard(async () => { await call('download_page'); closeDialog() }) }, 'Otevřít stránku')))
+    h('p', 'Šuplík se stáhne, vymění a sám znovu otevře. Štítky i nastavení zůstanou.'),
+    foot(h('button.second', { onclick: closeDialog }, 'Teď ne'), h('button.primary', { onclick: () => install(u) }, 'Aktualizovat')))
+}
+let installing = false
+async function install(u) {
+  if (installing) return
+  installing = true
+  const bar = h('progress', { max: 100, 'aria-label': 'Průběh stahování' }), text = h('p', 'Připravuji…')
+  openDialog(h('h2', `Aktualizuji na ${u.version}`), bar, text)
+  const timer = setInterval(async () => {
+    const { done, all } = await call('update_progress').catch(() => ({}))
+    if (!done) return
+    bar.value = done / all * 100
+    text.textContent = done < all ? `Staženo ${Math.round(done / 1e6)} z ${Math.round(all / 1e6)} MB` : 'Hotovo, Šuplík se za chvíli znovu otevře.'
+  }, 200)
+  try { await call('update_install') } catch (e) {
+    console.error(e)
+    openDialog(h('h2', 'Aktualizace se nepovedla'),
+      h('p', e === 'PRESUNOUT' ? 'Přetáhněte prosím Šuplík do složky Aplikace, otevřete ho odtamtud a zkuste to znovu.' : 'Nic se nerozbilo, dál vám běží dosavadní verze. Zkuste to později, nebo si novou stáhněte sami.'),
+      foot(h('button.second', { onclick: guard(() => call('download_page')) }, 'Stáhnout ručně'), h('button.primary', { onclick: closeDialog }, 'Rozumím')))
+  } finally { clearInterval(timer); installing = false }
 }
 // Na pozadí potichu: bez internetu se nic neděje, zkusí se to za hodinu.
 async function autoUpdate() {
   if (!update.due()) return
-  try { await update.check(state.os); drawSide() } catch (e) { console.info('Novou verzi se nepodařilo zjistit:', e) }
+  try { await update.check(call); drawSide() } catch (e) { console.info('Novou verzi se nepodařilo zjistit:', e) }
 }
 async function checkNow(e) {
   const b = e.currentTarget
   b.disabled = true; b.textContent = 'Zjišťuji…'
   try {
-    await update.check(state.os)
+    await update.check(call)
     const u = update.known(state.version, true)
     drawSide()
     if (u) return updateDialog(u)
@@ -520,7 +539,7 @@ function help() {
     h('dl', [['← →', 'předchozí a další fotka'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
     h('h3', 'Verze'),
     h('div.item', h('span', `Šuplík ${state.version}`), h('button.plain', { onclick: checkNow }, 'Zjistit novou verzi')),
-    h('label.item', h('input', { type: 'checkbox', checked: update.enabled(), onchange: e => { update.setEnabled(e.target.checked); drawSide(); autoUpdate() } }), h('span', 'Jednou denně se na internetu podívat, jestli nevyšla nová verze. O vás ani o fotkách se nic neposílá.')),
+    h('label.item', h('input', { type: 'checkbox', checked: update.enabled(), onchange: e => { update.setEnabled(e.target.checked); drawSide(); autoUpdate() } }), h('span', 'Jednou denně se podívat na GitHub, jestli nevyšla nová verze. O vás ani o fotkách se nic neposílá.')),
     h('p', h('small', `Názvy míst: GeoNames.org, licence CC BY 4.0.`), ' ', h('button.more', { onclick: licences }, 'Licence')),
     foot(h('button.second', { onclick: closeDialog }, 'Zavřít')))
 }
@@ -532,7 +551,8 @@ function guide(replay) {
 // ---------- ovládání ----------
 $('open-settings').onclick = settings
 $('open-help').onclick = help
-$('dialog').onclick = e => { if (e.target === $('dialog')) closeDialog() }
+$('dialog').onclick = e => { if (e.target === $('dialog') && !installing) closeDialog() }
+$('dialog').oncancel = e => { if (installing) e.preventDefault() }
 let typing
 $('search').oninput = () => { clearTimeout(typing); typing = setTimeout(() => setFilter({ text: $('search').value }), 180) }
 $('size').value = localStorage.size ?? 200

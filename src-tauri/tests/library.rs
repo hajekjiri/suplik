@@ -223,3 +223,60 @@ fn late_and_broken_thumbnails_still_answer() {
     assert_eq!(answers.len(), 2000); // žádný požadavek se neztratil
     assert!(answers.contains(&true));
 }
+#[test]
+fn update_accepts_only_signed_and_intact_files() {
+    use ed25519_dalek::{Signer, SigningKey};
+    use sha2::{Digest, Sha256};
+    use suplik::update::{Target, hex, newer, save, swap, verify};
+    let key = SigningKey::from_bytes(&[7; 32]);
+    let public = hex(key.verifying_key().as_bytes());
+    let sign = |d: &str| hex(&key.sign(d.as_bytes()).to_bytes());
+    let good = r#"{"version":"1.2.0","notes":["a"],"files":{"windows":{"name":"Suplik.exe","size":3,"sha256":"00"}}}"#;
+    assert_eq!(verify(&public, good.as_bytes(), &sign(good)).unwrap().version, "1.2.0");
+    assert!(verify(&public, good.replace("1.2.0", "9.9.9").as_bytes(), &sign(good)).is_err()); // změněný obsah
+    assert!(verify(&hex(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes()), good.as_bytes(), &sign(good)).is_err()); // cizí klíč
+    for bad in ["", "zz", &"0".repeat(128)] { assert!(verify(&public, good.as_bytes(), bad).is_err()) }
+    for name in ["../a", "C:\\\\a", "a/b"] { let m = good.replace("Suplik.exe", name); assert!(verify(&public, m.as_bytes(), &sign(&m)).is_err(), "{name}") }
+    assert!(newer("1.10.0", "1.9.9") && !newer("1.0.0", "1.0.0") && !newer("0.9.0", "1.0.0") && !newer("1.0", "0.1.0"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("novy");
+    let data = vec![5u8; 200_000];
+    let t = Target { name: "x".into(), size: data.len() as u64, sha256: hex(&Sha256::digest(&data)) };
+    let mut last = 0;
+    save(&mut &data[..], &file, &t, |n| last = n).unwrap();
+    assert_eq!((last, fs::read(&file).unwrap()), (t.size, data.clone()));
+    let mut wrong = data.clone();
+    wrong[100] = 6;
+    for bad in [&wrong[..], &data[1..], &[data.clone(), vec![1]].concat()[..]] {
+        assert!(save(&mut &bad[..], &file, &t, |_| ()).is_err());
+        assert!(!file.exists()); // vadný soubor nezůstane ležet
+    }
+    let program = dir.path().join("Šuplík.exe");
+    fs::write(&program, "stará").unwrap();
+    assert!(swap(&program, &file).is_err()); // nová chybí, vrátí se stará
+    assert_eq!(fs::read_to_string(&program).unwrap(), "stará");
+    fs::write(&file, "nová").unwrap();
+    swap(&program, &file).unwrap();
+    assert_eq!(fs::read_to_string(&program).unwrap(), "nová");
+}
+/// Opravdu dá soubor do Koše, proto se spouští jen na zkušebním počítači: cargo test -- --ignored
+#[test]
+#[ignore]
+fn trash_really_holds_the_file() {
+    let e = env();
+    let name = format!("suplik-zkouska-{}.jpg", std::process::id());
+    photo(&e.root.join(&name), 9);
+    e.lib.scan().unwrap();
+    let id = all(&e.lib)[0];
+    let r = suplik::api::call(&e.lib, "trash", serde_json::json!({ "ids": [id] })).unwrap();
+    assert_eq!(r, serde_json::json!({ "left": [] }));
+    assert!(!e.root.join(&name).exists() && all(&e.lib).is_empty());
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let item = trash::os_limited::list().unwrap().into_iter().find(|i| i.name.to_string_lossy().starts_with("suplik-zkouska")).expect("v Koši není");
+        trash::os_limited::restore_all([item]).unwrap();
+        e.lib.scan().unwrap();
+        assert_eq!(all(&e.lib), [id]);
+    }
+}

@@ -1,0 +1,33 @@
+# Zkouška ve skutečných Windows: testy, Koš a spuštění okna se snímkem obrazovky.
+name: Windows
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  zkouska:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: win-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: win-
+      - name: Testy včetně Koše
+        working-directory: src-tauri
+        run: cargo test -- --include-ignored
+      - name: Sestavit
+        working-directory: src-tauri
+        run: cargo build --release --features custom-protocol
+      - name: Spustit a vyfotit
+        shell: pwsh
+        run: ./tools/zkouska_windows.ps1 -Program src-tauri/target/release/suplik.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: snimky, path: 'snimky/*' }
