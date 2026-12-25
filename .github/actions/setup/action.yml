@@ -1,0 +1,26 @@
+name: Setup
+description: Rust, system libraries and the build cache
+inputs:
+  cache: { description: Cache name, required: true }
+  targets: { description: Extra Rust targets, default: '' }
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal -c clippy --no-self-update
+        rustup default stable
+        for t in ${{ inputs.targets }}; do rustup target add "$t"; done
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev patchelf
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          src-tauri/target
+        key: ${{ inputs.cache }}-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ github.sha }}
+        restore-keys: |
+          ${{ inputs.cache }}-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}-
+          ${{ inputs.cache }}-${{ runner.os }}-

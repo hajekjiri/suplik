@@ -1,4 +1,4 @@
-//! Údaje uvnitř fotky (EXIF): kdy a kde byla pořízena a jak je otočená.
+//! Data inside a photo (EXIF): when and where it was taken and how it is rotated.
 use exif::{Exif, In, Reader, Tag, Value};
 use std::fs::File;
 use std::io::{BufReader, Read};
@@ -14,7 +14,7 @@ fn exif(path: &Path) -> Option<Exif> {
     let file = File::open(path).ok()?;
     match &*ext {
         "jpg" | "jpeg" | "jfif" | "png" | "webp" | "heic" | "heif" | "avif" => Reader::new().read_from_container(&mut BufReader::new(file)).ok(),
-        // RAW a TIFF mají i desítky MB; údaje bývají na začátku, takže stačí kousek.
+        // RAW and TIFF can be tens of MB; the metadata is usually near the start, so a piece is enough.
         "tif" | "tiff" | "dng" | "cr2" | "nef" | "arw" | "orf" | "rw2" | "raf" | "cr3" => {
             let mut head = Vec::new();
             file.take(2 << 20).read_to_end(&mut head).ok()?;
@@ -56,7 +56,7 @@ fn days(y: i64, m: i64, d: i64) -> i64 {
     let yoe = y - era * 400;
     era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * ((m + 9) % 12) + 2) / 5 + d - 1 - 719468
 }
-/// Rok a měsíc jako číslo RRRRMM.
+/// Year and month as the number YYYYMM.
 pub fn year_month(secs: i64) -> i64 {
     let z = secs.div_euclid(86400) + 719468;
     let era = z.div_euclid(146097);
@@ -85,10 +85,10 @@ mod tests {
     fn places() {
         use crate::places::nearest;
         assert_eq!(nearest(50.087, 14.421), Some("Praha"));
-        assert_eq!(nearest(50.030, 14.470), Some("Praha")); // okraj města, ne sousední obec
+        assert_eq!(nearest(50.030, 14.470), Some("Praha")); // edge of the city, not the neighbouring village
         assert_eq!(nearest(50.724, 15.171), Some("Jablonec nad Nisou"));
         assert_eq!(nearest(48.208, 16.372), Some("Vídeň"));
         assert_eq!(nearest(0.0, 0.0), None);
-        assert_eq!(nearest(40.0, -40.0), None); // oceán
+        assert_eq!(nearest(40.0, -40.0), None); // ocean
     }
 }

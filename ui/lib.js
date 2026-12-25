@@ -1,4 +1,4 @@
-// Spojení s jádrem a drobné pomůcky.
+// Connection to the core and small helpers.
 const core = window.__TAURI__?.core
 export async function call(cmd, args = {}) {
   if (core) return core.invoke('call', { cmd, args })
@@ -23,7 +23,7 @@ export function icon(name) {
   t.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`
   return t.content.firstChild
 }
-/** h('button.primary', { onclick }, 'text', prvek…): text se vždy vkládá jako text, nikdy jako HTML. */
+/** h('button.primary', { onclick }, 'text', element…): text is always inserted as text, never as HTML. */
 export function h(sel, props, ...kids) {
   const [tag, ...cls] = sel.split('.')
   const e = document.createElement(tag)

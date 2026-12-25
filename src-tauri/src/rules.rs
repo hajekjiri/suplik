@@ -1,5 +1,5 @@
-//! Pravidla: co je fotka, které složky se přeskakují a jaký štítek navrhnout podle složky.
-//! Cesty se zpracovávají jako text a systém se předává zvenku, takže jde windowsové chování testovat i na Macu.
+//! Rules: what is a photo, which folders are skipped and which tag a folder suggests.
+//! Paths are handled as text and the system is passed in, so Windows behaviour can be tested on a Mac too.
 use std::collections::HashSet;
 use std::sync::LazyLock;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
@@ -17,13 +17,13 @@ const SKIP_ANYWHERE: &[&str] = &["node_modules", "__pycache__", "$recycle.bin", 
 const SKIP_WIN_ROOT: &[&str] = &["windows", "windows.old", "program files", "program files (x86)", "programdata", "recovery", "perflogs", "msocache", "$windows.~bt", "$windows.~ws", "$winreagent"];
 const SKIP_PACKAGE: &[&str] = &[".app", ".photoslibrary", ".bundle", ".framework", ".lrdata", ".xcassets"];
 
-/// Složky, jejichž název o obsahu nic neříká; místo nich se zkusí nadřazená.
+/// Folders whose name says nothing about the content; their parent is tried instead.
 static GENERIC: LazyLock<HashSet<&str>> = LazyLock::new(|| {
     "dcim|camera|camera roll|fotoaparat|pictures|photos|images|image|img|obrazky|fotky|fotografie|desktop|plocha|documents|dokumenty|downloads|stazene|stazene soubory|onedrive|dropbox|export|jpg|jpeg|raw|public|shared|mobile|new folder|nova slozka|untitled folder|temp|tmp"
         .split('|').collect()
 });
 
-/// Text bez diakritiky a malými písmeny, aby „jizni“ našlo „Jižní“.
+/// Text without diacritics and in lower case, so that “jizni” finds “Jižní”.
 pub fn fold(s: &str) -> String {
     s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase().trim().to_string()
 }
@@ -36,7 +36,7 @@ impl Rules {
     pub fn new(os: Os, home: &str) -> Self { Self { os, home: home.into() } }
     pub fn sep(&self) -> char { if self.os == Os::Windows { '\\' } else { '/' } }
 
-    /// Klíč pro porovnávání cest: sjednocuje zápis diakritiky a na Windows a Macu i velikost písmen.
+    /// Key for comparing paths: unifies diacritics, and on Windows and macOS letter case as well.
     pub fn key(&self, p: &str) -> String {
         if p.is_ascii() { return if self.os == Os::Linux { p.into() } else { p.to_ascii_lowercase() } }
         let n = nfc(p);
@@ -60,7 +60,7 @@ impl Rules {
         let e = self.ext(p);
         !self.name(p).starts_with('.') && (WEB.contains(&&*e) || NATIVE.contains(&&*e))
     }
-    /// Umí soubor zobrazit přímo okno aplikace, nebo se musí nejdřív převést?
+    /// Can the window display the file directly, or must it be converted first?
     pub fn web_displayable(&self, p: &str) -> bool { WEB.contains(&&*self.ext(p)) }
 
     pub fn skip_dir(&self, dir: &str) -> bool {
@@ -72,7 +72,7 @@ impl Rules {
             Os::Linux => false,
         }
     }
-    /// Leží cesta v některém kořeni a nevede přes přeskočenou nebo skrytou složku?
+    /// Is the path inside some root, without crossing a skipped or hidden folder?
     pub fn included(&self, p: &str, roots: &[String], excluded: &[String], is_dir: bool) -> bool {
         if excluded.iter().any(|e| self.under(e, p)) { return false }
         roots.iter().any(|root| {

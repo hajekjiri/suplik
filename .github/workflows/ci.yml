@@ -1,0 +1,49 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # Unoptimized dependencies: tests run for seconds, optimizing took 20 minutes.
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/setup
+        with: { cache: lint }
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --config 'profile.dev.package."*".opt-level=0' -- -D warnings
+      - name: JavaScript
+        run: |
+          for f in ui/*.js; do node --check "$f"; done
+          node --test tools/test_update.mjs
+  test:
+    name: Test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: macOS, os: macos-latest }
+          - { name: Linux, os: ubuntu-22.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { shell: bash, working-directory: src-tauri } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/setup
+        with: { cache: test }
+      - name: Build
+        run: cargo test --config 'profile.dev.package."*".opt-level=0' --features custom-protocol --no-run
+      - name: Test, including the real trash
+        timeout-minutes: 5
+        run: cargo test --config 'profile.dev.package."*".opt-level=0' --features custom-protocol -- --include-ignored

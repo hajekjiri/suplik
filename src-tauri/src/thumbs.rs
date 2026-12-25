@@ -1,4 +1,4 @@
-//! Náhledy: jednou vytvořit, uložit na disk a příště jen podat.
+//! Thumbnails: create once, store on disk, then just serve.
 use crate::{library::{Library, threads}, meta, raw};
 use image::{DynamicImage, ImageReader, RgbImage, codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation};
 use rayon::prelude::*;
@@ -10,10 +10,10 @@ use std::sync::{Arc, Condvar, Mutex};
 const SIZE: u32 = 480;
 const LARGE: u32 = 2560;
 
-/// Práce dostane `true`, když na ni kvůli rychlému rolování už nedojde řada.
+/// A job gets `true` when fast scrolling means its turn will never come.
 type Job = Box<dyn FnOnce(bool) + Send>;
 const WAITING: usize = 300;
-/// Poslední požadavek má přednost, aby se při rolování nejdřív ukázalo to, na co se člověk právě dívá.
+/// The latest request goes first, so scrolling shows what the person is looking at right now.
 pub struct Pool { queue: Mutex<Vec<Job>>, ready: Condvar }
 impl Pool {
     pub fn start() -> Arc<Self> {
@@ -27,7 +27,7 @@ impl Pool {
                     while q.is_empty() { q = p.ready.wait(q).unwrap() }
                     let job = q.pop().unwrap();
                     drop(q);
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(false))); // poškozená fotka nesmí shodit vlákno
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(false))); // a broken photo must not take the thread down
                 }
             });
         }
@@ -36,14 +36,14 @@ impl Pool {
     pub fn push(&self, job: impl FnOnce(bool) + Send + 'static) {
         let mut q = self.queue.lock().unwrap();
         q.push(Box::new(job));
-        let old = (q.len() > WAITING).then(|| q.remove(0)); // nejstarší už bude dávno mimo obrazovku
+        let old = (q.len() > WAITING).then(|| q.remove(0)); // the oldest is long off screen
         drop(q);
         if let Some(old) = old { old(true) }
         self.ready.notify_one();
     }
 }
 
-/// Když je klid, připraví náhledy nejnovějších fotek dopředu na polovině jader; rolování je pak hned plné.
+/// When idle, prepares thumbnails of the newest photos on half of the cores, so scrolling is full right away.
 pub fn prepare(lib: Arc<Library>, dir: PathBuf) {
     std::thread::spawn(move || {
         let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads((threads() / 2).max(1)).start_handler(|_| system::init_thread()).build() else { return };
@@ -54,7 +54,7 @@ pub fn prepare(lib: Arc<Library>, dir: PathBuf) {
             if lib.rev() == rev || lib.progress().scanning { continue }
             rev = lib.rev();
             let mut ids = lib.files().without_thumb(3000).unwrap_or_default();
-            ids.retain(|id| tried.insert(*id)); // co nejde převést, nezkoušet pořád dokola
+            ids.retain(|id| tried.insert(*id)); // do not keep retrying what cannot be converted
             pool.install(|| ids.par_iter().for_each(|id| { let _ = std::panic::catch_unwind(|| serve(&lib, &dir, &format!("/thumb/{id}"))); }));
         }
     });
@@ -64,12 +64,12 @@ pub struct Answer { pub status: u16, pub mime: &'static str, pub body: Vec<u8> }
 fn none() -> Answer { Answer { status: 404, mime: "text/plain", body: vec![] } }
 fn jpeg(body: Vec<u8>) -> Answer { Answer { status: 200, mime: "image/jpeg", body } }
 
-/// Odpoví vždycky, i když dekodér na poškozené fotce spadne; jinak by okno čekalo navěky.
+/// Always answers, even if the decoder panics on a broken photo; the window would wait forever otherwise.
 pub fn answer(lib: &Library, dir: &Path, path: &str, late: bool) -> Answer {
     if late { return Answer { status: 503, ..none() } }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(lib, dir, path))).unwrap_or_else(|_| none())
 }
-/// Obslouží „/thumb/12“ a „/full/12“. Okno zná jen čísla fotek, k jiným souborům se nedostane.
+/// Serves “/thumb/12” and “/full/12”. The window only knows photo ids and cannot reach other files.
 pub fn serve(lib: &Library, dir: &Path, path: &str) -> Answer {
     let mut parts = path.trim_matches('/').split('/');
     let (Some(kind), Some(Ok(id))) = (parts.next(), parts.next().map(str::parse::<i64>)) else { return none() };
@@ -85,7 +85,7 @@ pub fn serve(lib: &Library, dir: &Path, path: &str) -> Answer {
     let Some(body) = make(src, SIZE) else {
         return if lib.rules.web_displayable(&f.path) { original(src) } else { none() };
     };
-    // Zápis přes dočasný soubor: při vypnutí uprostřed nezůstane napůl uložený náhled.
+    // Write through a temporary file: a shutdown halfway leaves no partial thumbnail.
     let tmp = cached.with_extension(format!("{:?}.tmp", std::thread::current().id()).replace(['(', ')'], ""));
     let _ = std::fs::create_dir_all(cached.parent().unwrap());
     if std::fs::write(&tmp, &body).and_then(|_| std::fs::rename(&tmp, &cached)).is_ok() { let _ = lib.db().set_thumb(id, &f.v); }
@@ -103,7 +103,7 @@ pub fn make(p: &Path, size: u32) -> Option<Vec<u8>> {
         "jpg" | "jpeg" | "jfif" => finish(File::open(p).ok().and_then(|f| fast_jpeg(BufReader::new(f), size)).or_else(|| decode(p))?, size, meta::orientation(p)),
         "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" => finish(decode(p)?, size, meta::orientation(p)),
         "heic" | "heif" | "avif" => {
-            // Malý náhled na jednom vlákně (běží jich víc najednou), velká fotka na všech. Otočení řeší dekodér sám.
+            // Small thumbnail on one thread (many run at once), large photo on all. The decoder handles rotation itself.
             let own = || finish(own_heif(p, if size > SIZE { threads() } else { 1 })?, size, 1);
             if cfg!(target_os = "macos") { system::thumbnail(p, size).or_else(own) } else { own().or_else(|| system::thumbnail(p, size)) }
         }
@@ -124,14 +124,14 @@ fn finish(img: DynamicImage, size: u32, turn: u8) -> Option<Vec<u8>> {
     img.apply_orientation(Orientation::from_exif(turn).unwrap_or(Orientation::NoTransforms));
     encode(img)
 }
-/// Fotky z iPhonu bez kodeku v systému. Barvy se rovnou převedou do sRGB.
+/// iPhone photos without a system codec. Colours are converted to sRGB right away.
 pub fn own_heif(p: &Path, threads: usize) -> Option<DynamicImage> {
     let options = heifer::Options::new().with_max_threads(threads).with_max_pixels(250_000_000);
     let img = heifer::decode_srgb_rgba8(&std::fs::read(p).ok()?, &options).ok()?;
     image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.data).map(Into::into)
 }
 fn encode(img: DynamicImage) -> Option<Vec<u8>> {
-    let rgba = img.to_rgba8(); // průhledné obrázky na bílý podklad
+    let rgba = img.to_rgba8(); // transparent images on a white background
     let mut rgb = RgbImage::new(rgba.width(), rgba.height());
     for (d, s) in rgb.pixels_mut().zip(rgba.pixels()) {
         let a = u32::from(s[3]);
@@ -144,7 +144,7 @@ fn encode(img: DynamicImage) -> Option<Vec<u8>> {
 fn decode(p: &Path) -> Option<DynamicImage> {
     ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()
 }
-/// JPEG se rovnou dekóduje zmenšený, což je u velkých fotek výrazně rychlejší.
+/// JPEG is decoded already scaled down, which is much faster for large photos.
 fn fast_jpeg(mut r: impl Read + Seek, size: u32) -> Option<DynamicImage> {
     let mut magic = [0; 2];
     r.read_exact(&mut magic).ok()?;
@@ -163,7 +163,7 @@ fn fast_jpeg(mut r: impl Read + Seek, size: u32) -> Option<DynamicImage> {
     }
 }
 
-/// macOS umí HEIC přímo a rychle.
+/// macOS reads HEIC directly and fast.
 #[cfg(target_os = "macos")]
 mod system {
     use core_foundation::{base::{CFRelease, CFType, TCFType}, boolean::CFBoolean, data::{CFData, CFDataRef}, dictionary::{CFDictionary, CFDictionaryRef}, number::CFNumber, string::{CFString, CFStringRef}, url::{CFURL, CFURLRef}};
@@ -210,7 +210,7 @@ mod system {
         }
     }
 }
-/// Záloha na Windows: co neumíme sami, zkusí Průzkumník.
+/// Windows fallback: what we cannot do ourselves, Explorer may.
 #[cfg(windows)]
 mod system {
     use image::{DynamicImage, RgbaImage};

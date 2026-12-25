@@ -1,5 +1,5 @@
 #!/bin/sh
-# Z ui/logo.svg vyrobí ikony pro Mac i Windows (spouštět na Macu).
+# Makes the macOS and Windows icons from ui/logo.svg (run on a Mac).
 set -e
 cd "$(dirname "$0")/.."
 t=$(mktemp -d); mkdir "$t/i.iconset"; out=src-tauri/icons

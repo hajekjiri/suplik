@@ -11,7 +11,7 @@ fn env() -> Env {
     let base = fs::canonicalize(tmp.path()).unwrap();
     let (root, data) = (base.join("foto"), base.join("data"));
     fs::create_dir_all(&root).unwrap();
-    let lib = suplik::open(&data, "/nikde").unwrap();
+    let lib = suplik::open(&data, "/nowhere").unwrap();
     lib.db().set("folders", &[root.to_str().unwrap()]).unwrap();
     lib.db().set("min_size", &0).unwrap();
     Env { _tmp: tmp, root, data, lib }
@@ -24,7 +24,7 @@ fn all(l: &Library) -> Vec<i64> { l.db().list(&Filter::default()).unwrap().iter(
 fn find(l: &Library, text: &str) -> Vec<i64> { l.db().list(&Filter { text: text.into(), ..Default::default() }).unwrap().iter().map(|r| r.0).collect() }
 fn wait(what: &str, f: impl Fn() -> bool) {
     let t = Instant::now();
-    while !f() { assert!(t.elapsed() < Duration::from_secs(15), "nedočkal se: {what}"); std::thread::sleep(Duration::from_millis(50)) }
+    while !f() { assert!(t.elapsed() < Duration::from_secs(15), "timed out: {what}"); std::thread::sleep(Duration::from_millis(50)) }
 }
 
 #[test]
@@ -33,21 +33,21 @@ fn finds_and_forgets_but_keeps_tags() {
     photo(&e.root.join("Dovolená 2024/a.jpg"), 1);
     photo(&e.root.join("Dovolená 2024/100CANON/b.png"), 2);
     photo(&e.root.join("node_modules/x.jpg"), 3);
-    fs::write(e.root.join("text.txt"), "nic").unwrap();
+    fs::write(e.root.join("text.txt"), "nothing").unwrap();
     e.lib.scan().unwrap();
     assert_eq!(all(&e.lib).len(), 2);
     assert_eq!(find(&e.lib, "DOVOLENA").len(), 2);
 
     let a = find(&e.lib, "a.jpg");
     assert_eq!(e.lib.db().add_tag(&a, "  Moře ").unwrap().name, "Moře");
-    assert_eq!(e.lib.db().add_tag(&a, "more").unwrap().n, 0); // tentýž štítek bez diakritiky
+    assert_eq!(e.lib.db().add_tag(&a, "more").unwrap().n, 0); // the same tag without diacritics
     assert_eq!(find(&e.lib, "moře"), a);
 
-    // odpojení disku a návrat
-    fs::rename(&e.root, e.root.with_extension("pryc")).unwrap();
+    // disk unplugged and back
+    fs::rename(&e.root, e.root.with_extension("away")).unwrap();
     e.lib.scan().unwrap();
     assert!(all(&e.lib).is_empty());
-    fs::rename(e.root.with_extension("pryc"), &e.root).unwrap();
+    fs::rename(e.root.with_extension("away"), &e.root).unwrap();
     e.lib.scan().unwrap();
     assert_eq!(find(&e.lib, "moře"), a);
 }
@@ -64,7 +64,7 @@ fn moved_photo_keeps_tags_and_copy_does_not_inherit() {
     e.lib.scan().unwrap();
     assert_eq!(find(&e.lib, "jinak"), a);
     assert_eq!(find(&e.lib, "babicka"), a);
-    // přepsání jiné fotky přesunem: štítek jde s obsahem
+    // another photo overwritten by a move: the tag follows the content
     fs::rename(e.root.join("Album/jinak.jpg"), e.root.join("b.jpg")).unwrap();
     e.lib.scan().unwrap();
     assert_eq!(all(&e.lib), a);
@@ -110,16 +110,16 @@ fn watches_live_changes() {
     let e = env();
     photo(&e.root.join("a.jpg"), 1);
     e.lib.start();
-    wait("první sken", || e.lib.progress().finished && all(&e.lib).len() == 1);
+    wait("first scan", || e.lib.progress().finished && all(&e.lib).len() == 1);
     std::thread::sleep(Duration::from_millis(500));
     let a = all(&e.lib);
     e.lib.db().add_tag(&a, "Pes").unwrap();
     photo(&e.root.join("Nová/n.jpg"), 5);
-    wait("nová fotka v nové složce", || all(&e.lib).len() == 2);
+    wait("new photo in a new folder", || all(&e.lib).len() == 2);
     fs::rename(e.root.join("a.jpg"), e.root.join("Nová/a2.jpg")).unwrap();
-    wait("přesun", || find(&e.lib, "a2.jpg") == a && find(&e.lib, "pes") == a && all(&e.lib).len() == 2);
+    wait("move", || find(&e.lib, "a2.jpg") == a && find(&e.lib, "pes") == a && all(&e.lib).len() == 2);
     fs::remove_dir_all(e.root.join("Nová")).unwrap();
-    wait("smazaná složka", || all(&e.lib).is_empty());
+    wait("deleted folder", || all(&e.lib).is_empty());
     e.lib.close();
 }
 #[test]
@@ -129,20 +129,20 @@ fn thumbnails_are_cached_and_refreshed() {
     RgbImage::from_pixel(2000, 1000, Rgb([200, 30, 30])).save(&p).unwrap();
     e.lib.scan().unwrap();
     let id = all(&e.lib)[0];
-    let dir = e.data.join("nahledy");
+    let dir = e.data.join("thumbs");
     let get = || { let a = thumbs::serve(&e.lib, &dir, &format!("/thumb/{id}")); assert_eq!(a.status, 200); image::load_from_memory(&a.body).unwrap().to_rgb8() };
     assert_eq!(get().dimensions(), (480, 240));
     let cached = dir.join(format!("{:02x}/{id}.jpg", id & 255));
     let first = fs::metadata(&cached).unwrap().modified().unwrap();
     get();
-    assert_eq!(fs::metadata(&cached).unwrap().modified().unwrap(), first); // podruhé z cache
+    assert_eq!(fs::metadata(&cached).unwrap().modified().unwrap(), first); // from the cache the second time
     RgbImage::from_pixel(1000, 2000, Rgb([30, 30, 200])).save(&p).unwrap();
     e.lib.scan().unwrap();
     assert_eq!(all(&e.lib), [id]);
-    assert_eq!(get().dimensions(), (240, 480)); // upravená fotka má nový náhled
-    fs::write(e.root.join("vadna.jpg"), b"tohle neni fotka").unwrap();
+    assert_eq!(get().dimensions(), (240, 480)); // an edited photo gets a new thumbnail
+    fs::write(e.root.join("broken.jpg"), b"not a photo").unwrap();
     e.lib.scan().unwrap();
-    thumbs::serve(&e.lib, &dir, &format!("/thumb/{}", find(&e.lib, "vadna")[0]));
+    thumbs::serve(&e.lib, &dir, &format!("/thumb/{}", find(&e.lib, "broken")[0]));
     for bad in ["/thumb/../../etc/passwd", "/thumb/999", "/", "/full/x"] { assert_eq!(thumbs::serve(&e.lib, &dir, bad).status, 404) }
 }
 #[test]
@@ -179,15 +179,15 @@ fn mac_paths() {
 }
 #[test]
 fn heic_without_system_codec() {
-    // Vlastní dekodér, ne systémový: přesně tohle se použije na Windows.
-    let img = thumbs::own_heif(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/zkouska.heic")), 1).unwrap();
+    // Our own decoder, not the system one: exactly what Windows uses.
+    let img = thumbs::own_heif(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/sample.heic")), 1).unwrap();
     assert_eq!((img.width(), img.height()), (128, 128));
     assert!(thumbs::own_heif(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/icons/icon.png")), 1).is_none());
 }
 #[test]
 fn raw_preview_is_the_largest_jpeg() {
     let jpeg = |w, h| { let mut b = vec![]; image::codecs::jpeg::JpegEncoder::new(&mut b).encode_image(&RgbImage::new(w, h)).unwrap(); b };
-    let file = [b"II*\0nejaka data".to_vec(), jpeg(160, 120), vec![0xff, 0xd8, 0xff], jpeg(1200, 800), vec![7; 500]].concat();
+    let file = [b"II*\0some data".to_vec(), jpeg(160, 120), vec![0xff, 0xd8, 0xff], jpeg(1200, 800), vec![7; 500]].concat();
     let (b, side) = suplik::raw::preview(&file).unwrap();
     assert_eq!(side, 1200);
     assert_eq!(image::load_from_memory(b).unwrap().height(), 800);
@@ -202,8 +202,8 @@ fn removed_photo_comes_back_with_tags() {
     e.lib.scan().unwrap();
     let (a, b) = (find(&e.lib, "a.jpg")[0], find(&e.lib, "b.jpg")[0]);
     e.lib.db().add_tag(&[a], "Moře").unwrap();
-    // místo Koše se soubor jen odsune stranou, „b“ se smazat nepovede
-    let bin = e.data.join("kos.jpg");
+    // instead of the trash the file is just moved aside, “b” fails to delete
+    let bin = e.data.join("trash.jpg");
     let left = e.lib.remove(&[a, b, 999], |files| for f in files { if f.ends_with("a.jpg") { fs::rename(f, &bin).unwrap() } }).unwrap();
     assert_eq!(left, [b]);
     assert_eq!(all(&e.lib), [b]);
@@ -220,7 +220,7 @@ fn late_and_broken_thumbnails_still_answer() {
     for _ in 0..2000 { let tx = tx.clone(); pool.push(move |late| { if !late { std::thread::sleep(Duration::from_millis(1)) } tx.send(late).unwrap() }) }
     drop(tx);
     let answers: Vec<bool> = rx.iter().collect();
-    assert_eq!(answers.len(), 2000); // žádný požadavek se neztratil
+    assert_eq!(answers.len(), 2000); // no request was lost
     assert!(answers.contains(&true));
 }
 #[test]
@@ -233,14 +233,14 @@ fn update_accepts_only_signed_and_intact_files() {
     let sign = |d: &str| hex(&key.sign(d.as_bytes()).to_bytes());
     let good = r#"{"version":"1.2.0","notes":["a"],"files":{"windows":{"name":"Suplik.exe","size":3,"sha256":"00"}}}"#;
     assert_eq!(verify(&public, good.as_bytes(), &sign(good)).unwrap().version, "1.2.0");
-    assert!(verify(&public, good.replace("1.2.0", "9.9.9").as_bytes(), &sign(good)).is_err()); // změněný obsah
-    assert!(verify(&hex(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes()), good.as_bytes(), &sign(good)).is_err()); // cizí klíč
+    assert!(verify(&public, good.replace("1.2.0", "9.9.9").as_bytes(), &sign(good)).is_err()); // tampered content
+    assert!(verify(&hex(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes()), good.as_bytes(), &sign(good)).is_err()); // someone else's key
     for bad in ["", "zz", &"0".repeat(128)] { assert!(verify(&public, good.as_bytes(), bad).is_err()) }
     for name in ["../a", "C:\\\\a", "a/b"] { let m = good.replace("Suplik.exe", name); assert!(verify(&public, m.as_bytes(), &sign(&m)).is_err(), "{name}") }
     assert!(newer("1.10.0", "1.9.9") && !newer("1.0.0", "1.0.0") && !newer("0.9.0", "1.0.0") && !newer("1.0", "0.1.0"));
 
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("novy");
+    let file = dir.path().join("new");
     let data = vec![5u8; 200_000];
     let t = Target { name: "x".into(), size: data.len() as u64, sha256: hex(&Sha256::digest(&data)) };
     let mut last = 0;
@@ -250,22 +250,22 @@ fn update_accepts_only_signed_and_intact_files() {
     wrong[100] = 6;
     for bad in [&wrong[..], &data[1..], &[data.clone(), vec![1]].concat()[..]] {
         assert!(save(&mut &bad[..], &file, &t, |_| ()).is_err());
-        assert!(!file.exists()); // vadný soubor nezůstane ležet
+        assert!(!file.exists()); // a bad file is not left behind
     }
     let program = dir.path().join("Šuplík.exe");
-    fs::write(&program, "stará").unwrap();
-    assert!(swap(&program, &file).is_err()); // nová chybí, vrátí se stará
-    assert_eq!(fs::read_to_string(&program).unwrap(), "stará");
-    fs::write(&file, "nová").unwrap();
+    fs::write(&program, "old").unwrap();
+    assert!(swap(&program, &file).is_err()); // the new one is missing, the old one is put back
+    assert_eq!(fs::read_to_string(&program).unwrap(), "old");
+    fs::write(&file, "new").unwrap();
     swap(&program, &file).unwrap();
-    assert_eq!(fs::read_to_string(&program).unwrap(), "nová");
+    assert_eq!(fs::read_to_string(&program).unwrap(), "new");
 }
-/// Opravdu dá soubor do Koše, proto se spouští jen na zkušebním počítači: cargo test -- --ignored
+/// Really puts a file in the trash, so run it only on a throwaway machine: cargo test -- --ignored
 #[test]
 #[ignore]
 fn trash_really_holds_the_file() {
     let e = env();
-    let name = format!("suplik-zkouska-{}.jpg", std::process::id());
+    let name = format!("suplik-test-{}.jpg", std::process::id());
     photo(&e.root.join(&name), 9);
     e.lib.scan().unwrap();
     let id = all(&e.lib)[0];
@@ -274,7 +274,7 @@ fn trash_really_holds_the_file() {
     assert!(!e.root.join(&name).exists() && all(&e.lib).is_empty());
     #[cfg(any(windows, target_os = "linux"))]
     {
-        let item = trash::os_limited::list().unwrap().into_iter().find(|i| i.name.to_string_lossy().starts_with("suplik-zkouska")).expect("v Koši není");
+        let item = trash::os_limited::list().unwrap().into_iter().find(|i| i.name.to_string_lossy().starts_with("suplik-test")).expect("not in the trash");
         trash::os_limited::restore_all([item]).unwrap();
         e.lib.scan().unwrap();
         assert_eq!(all(&e.lib), [id]);

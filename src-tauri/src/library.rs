@@ -1,4 +1,4 @@
-//! Udržuje cache v souladu s diskem: rychlý rozdílový průchod + živé sledování změn.
+//! Keeps the cache in sync with the disk: a fast differential scan plus live change watching.
 use crate::db::{Db, Known, Rec, is_gone};
 use crate::{disks, meta, rules::Rules};
 use notify::{RecursiveMode, Watcher};
@@ -25,9 +25,9 @@ pub struct Library {
     wake: Mutex<Option<mpsc::Sender<()>>>,
     closed: AtomicBool,
 }
-/// Kořeny, skryté složky, co už je v cache a nejmenší velikost.
+/// Roots, hidden folders, what is already cached, and the minimum size.
 type Context<'s> = (&'s [String], &'s [String], &'s HashMap<String, Known>, i64);
-/// Změřeno na 20 000 fotkách: 4 vlákna 0,28 s, 8 vláken 0,6 s, 14 vláken přes 1 s. Víc vláken si na disku překáží.
+/// Measured on 20,000 photos: 4 threads 0.28 s, 8 threads 0.6 s, 14 threads over 1 s. More threads get in each other's way.
 const DISK_THREADS: usize = 4;
 pub fn threads() -> usize { std::thread::available_parallelism().map_or(4, |n| n.get()) }
 enum Found { Same(i64), New(Rec) }
@@ -37,7 +37,7 @@ impl Library {
         Arc::new(Self { db: Mutex::new(db), ui: Mutex::new(ui), files: Mutex::new(files), rules, progress: Default::default(), rev: AtomicU64::new(1), roots: Default::default(), wake: Default::default(), closed: AtomicBool::new(false) })
     }
     pub fn db(&self) -> MutexGuard<'_, Db> { self.db.lock().unwrap_or_else(|e| e.into_inner()) }
-    /// Čtení pro okno a pro náhledy má vlastní spojení, aby nečekalo na zápis ani jedno na druhé.
+    /// The window and the thumbnails read through their own connections, so neither waits for writes or for the other.
     pub fn ui(&self) -> MutexGuard<'_, Db> { self.ui.lock().unwrap_or_else(|e| e.into_inner()) }
     pub fn files(&self) -> MutexGuard<'_, Db> { self.files.lock().unwrap_or_else(|e| e.into_inner()) }
     pub fn rev(&self) -> u64 { self.rev.load(Relaxed) }
@@ -65,7 +65,7 @@ impl Library {
         out.sort();
         out
     }
-    /// Vyžádá průchod disku; běží na pozadí.
+    /// Requests a disk scan; it runs in the background.
     pub fn rescan(&self) {
         if let Some(w) = &*self.wake.lock().unwrap() { let _ = w.send(()); }
     }
@@ -83,7 +83,7 @@ impl Library {
         let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
             let Ok(e) = e else { let _ = events.send(None); return };
             if e.kind.is_access() { return }
-            // Systém při náporu může události zahodit; pak se to dožene celým průchodem.
+            // Under load the system may drop events; a full scan then catches up.
             if e.need_rescan() { let _ = events.send(None); }
             for p in e.paths { if let Some(p) = p.to_str() { let _ = events.send(Some(p.to_string())); } }
         }).ok();
@@ -91,7 +91,7 @@ impl Library {
         let mut last = Instant::now();
         let mut first = true;
         loop {
-            // Každých 10 s se zkontroluje, jestli nepřibyl nebo nezmizel disk; jednou za 30 minut pro jistotu vše.
+            // Every 10 s check whether a disk appeared or vanished; every 30 minutes rescan everything to be safe.
             let asked = !first && wake.recv_timeout(Duration::from_secs(10)).is_ok();
             if lib.is_closed() { return }
             while wake.try_recv().is_ok() {}
@@ -107,14 +107,14 @@ impl Library {
             }
             if first && !lib.configured() { first = false; continue }
             first = false;
-            if let Err(e) = lib.scan() { eprintln!("Průchod disku selhal: {e}") }
+            if let Err(e) = lib.scan() { eprintln!("Scan failed: {e}") }
             last = Instant::now();
         }
     }
     fn events_loop(self: Arc<Self>, rx: mpsc::Receiver<Option<String>>) {
         while let Ok(first) = rx.recv() {
             if self.is_closed() { return }
-            std::thread::sleep(Duration::from_millis(350)); // víc změn najednou vyřídit společně
+            std::thread::sleep(Duration::from_millis(350)); // handle a burst of changes together
             let mut paths = HashSet::new();
             let mut all = false;
             for e in std::iter::once(first).chain(rx.try_iter()) {
@@ -123,7 +123,7 @@ impl Library {
             let (roots, ex) = (self.roots.lock().unwrap().clone(), self.excluded());
             paths.retain(|p| self.rules.included(p, &roots, &ex, false));
             if all || paths.len() > 5000 { self.rescan(); continue }
-            if !paths.is_empty() && let Err(e) = self.handle(paths, &roots, &ex) { eprintln!("Změna na disku se nezpracovala: {e}") }
+            if !paths.is_empty() && let Err(e) = self.handle(paths, &roots, &ex) { eprintln!("Could not process a disk change: {e}") }
         }
     }
     fn handle(&self, paths: HashSet<String>, roots: &[String], ex: &[String]) -> rusqlite::Result<()> {
@@ -144,7 +144,7 @@ impl Library {
             self.walk(dirs, roots, ex, &known, tx);
             recs.extend(rx.into_iter().filter_map(|f| if let Found::New(r) = f { Some(r) } else { None }));
         }
-        // Nejdřív nové cesty, až pak zmizelé: přesun tak zachová štítky.
+        // New paths first, vanished ones after: that is how a move keeps its tags.
         for chunk in recs.chunks(300) { self.db().apply(chunk)?; }
         let mut changed = !recs.is_empty();
         if !lost.is_empty() {
@@ -157,8 +157,8 @@ impl Library {
         if changed { self.touch() }
         Ok(())
     }
-    /// Smaže soubory způsobem `how` a vrátí čísla těch, které na disku zůstaly.
-    /// Záznam i štítky zůstávají v databázi, takže fotka obnovená z Koše se vrátí i s nimi.
+    /// Removes files using `how` and returns the ids of those still on disk.
+    /// The record and its tags stay in the database, so a photo restored from the trash comes back with them.
     pub fn remove(&self, ids: &[i64], how: impl Fn(&[PathBuf])) -> rusqlite::Result<Vec<i64>> {
         let files: Vec<(i64, PathBuf)> = { let db = self.files(); ids.iter().filter_map(|id| Some((*id, db.file(*id)?.path.into()))).collect() };
         for part in files.chunks(100) { how(&part.iter().map(|f| f.1.clone()).collect::<Vec<_>>()) }
@@ -167,12 +167,12 @@ impl Library {
         self.touch();
         Ok(left.iter().map(|f| f.0).collect())
     }
-    /// Než se fotka označí za zmizelou, ověří se to přímo na disku. Štítky zůstávají v databázi.
+    /// Before a photo is marked as gone, check the disk itself. Its tags stay in the database.
     fn drop_gone(&self, rows: Vec<(i64, String)>, roots: &[String], ex: &[String], min: i64) -> rusqlite::Result<bool> {
         let ids: Vec<i64> = rows.into_par_iter().filter(|(_, p)| {
             !self.rules.included(p, roots, ex, false) || match std::fs::symlink_metadata(p) {
                 Ok(m) => (m.len() as i64) < min,
-                Err(e) => is_gone(&e), // „přístup odepřen“ není zmizení
+                Err(e) => is_gone(&e), // “access denied” does not mean gone
             }
         }).map(|r| r.0).collect();
         self.db().mark_missing(&ids)?;
@@ -192,7 +192,7 @@ impl Library {
             Ok(e) => e,
             Err(e) => { if !is_gone(&e) { self.progress.lock().unwrap().unreadable += 1 } return }
         };
-        // Položky po dávkách, aby i jedna složka s tisíci fotek zaměstnala všechna vlákna.
+        // Entries in chunks, so that even one folder with thousands of photos keeps all threads busy.
         let mut entries = entries.flatten().peekable();
         while entries.peek().is_some() {
             let chunk: Vec<_> = entries.by_ref().take(64).collect();
@@ -217,7 +217,7 @@ impl Library {
             });
         }
     }
-    /// Projde všechny kořeny. Nezměněné fotky se nečtou, jen se porovná velikost a čas.
+    /// Walks all roots. Unchanged photos are not read, only their size and time are compared.
     pub fn scan(&self) -> rusqlite::Result<()> {
         let roots = self.wanted_roots();
         *self.roots.lock().unwrap() = roots.clone();
@@ -262,7 +262,7 @@ impl Library {
 fn mtime(m: &Metadata) -> i64 {
     m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as i64)
 }
-/// Soubor jen v cloudu (OneDrive, iCloud). Nesmí se číst, jinak by se začal stahovat.
+/// A cloud-only file (OneDrive, iCloud). It must not be read, that would start a download.
 #[cfg(windows)]
 fn offline(m: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;

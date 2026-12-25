@@ -1,7 +1,7 @@
-//! Fotoaparáty ukládají do souboru RAW i hotový náhled v JPEG. Ten stačí najít, žádný kodek není potřeba.
+//! Cameras store a finished JPEG preview inside RAW files. Finding it is enough, no codec needed.
 use exif::{Exif, Reader};
 
-/// Rozměry souvislého JPEG od začátku dat; bezeztrátový JPEG se surovými daty snímače se nepočítá.
+/// Size of a JPEG starting at this data; lossless JPEG with raw sensor data does not count.
 fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
     let mut i = 2;
     while i + 9 < b.len() {
@@ -15,7 +15,7 @@ fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
     }
     None
 }
-/// Největší náhled v souboru i s jeho delší stranou.
+/// The largest preview in the file, with its longer side.
 pub fn preview(b: &[u8]) -> Option<(&[u8], u32)> {
     let mut best: Option<(&[u8], u32, u64)> = None;
     let mut at = 0;
@@ -29,9 +29,9 @@ pub fn preview(b: &[u8]) -> Option<(&[u8], u32)> {
     }
     best.map(|x| (x.0, x.1))
 }
-/// Údaje o snímku: přímo z RAW, nebo aspoň z náhledu uvnitř.
+/// Photo metadata: from the RAW itself, or at least from the preview inside.
 pub fn exif(mut b: Vec<u8>) -> Option<Exif> {
-    // ORF a RW2 jsou TIFF s vlastním podpisem na začátku.
+    // ORF and RW2 are TIFF with their own signature at the start.
     if b.len() > 8 && (b.starts_with(b"IIRO") || b.starts_with(b"IIRS") || b.starts_with(b"IIU\0")) { b[2..4].copy_from_slice(&[42, 0]) }
     if (b.starts_with(b"II*\0") || b.starts_with(b"MM\0*")) && let Ok(e) = Reader::new().read_raw(b.clone()) { return Some(e) }
     let i = b.windows(4).position(|w| w == [0xff, 0xd8, 0xff, 0xe1])?;

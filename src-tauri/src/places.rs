@@ -1,4 +1,4 @@
-//! Souřadnice → název města, bez internetu. Data: GeoNames (CC BY 4.0).
+//! Coordinates → town name, offline. Data: GeoNames (CC BY 4.0).
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -10,7 +10,7 @@ static GRID: LazyLock<HashMap<(i32, i32), Vec<Place>>> = LazyLock::new(|| {
         let mut f = line.split('\t');
         let (Some(name), Some(Ok(lat)), Some(Ok(lon)), Some(Ok(pop))) =
             (f.next(), f.next().map(str::parse::<f64>), f.next().map(str::parse::<f64>), f.next().map(str::parse::<f64>)) else { continue };
-        // Velké město sahá dál od svého středu než vesnice (Praha asi 9 km).
+        // A big city reaches further from its centre than a village (Prague about 9 km).
         grid.entry((lat.floor() as i32, lon.floor() as i32)).or_default().push(Place { name, lat, lon, radius: pop.sqrt() * 0.008 });
     }
     grid

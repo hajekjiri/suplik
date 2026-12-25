@@ -25,7 +25,7 @@ button { cursor: pointer; border: 0; background: none; }
 svg.i { width: 1.3em; height: 1.3em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
 h1, h2, h3, p { margin: 0; text-wrap: balance; }
 
-/* horní lišta */
+/* top bar */
 #top { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); z-index: 2; }
 #top h1 { display: flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 750; letter-spacing: -.02em; width: 246px; }
 #searchbox { flex: 1; max-width: 620px; display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 46px; border-radius: 23px; background: var(--bg); border: 2px solid transparent; color: var(--soft); transition: border-color .2s, background .2s; }
@@ -42,7 +42,7 @@ h1, h2, h3, p { margin: 0; text-wrap: balance; }
 .danger { color: var(--danger); }
 .primary.red { background: #b3372b; color: #fff; }
 
-/* postranní panel: každá položka je malý šuplík */
+/* sidebar: every item is a small drawer */
 #side { overflow-y: auto; padding: 18px 14px 40px; }
 #side h2 { display: flex; align-items: center; gap: 8px; margin: 22px 8px 8px; font-size: 15px; font-weight: 700; color: var(--soft); }
 #side p { margin: 0 8px 8px; font-size: 14px; color: var(--soft); text-wrap: pretty; }
@@ -57,19 +57,19 @@ h1, h2, h3, p { margin: 0; text-wrap: balance; }
 .drawer.hint.on { background: var(--hint); color: var(--hint-ink); border-color: var(--hint-line); }
 .more { font-size: 15px; color: var(--main); font-weight: 600; padding: 8px 12px; }
 
-/* nová verze */
+/* new version */
 .update { display: flex; align-items: center; margin-bottom: 16px; border-radius: 14px; background: var(--label); color: var(--label-ink); box-shadow: var(--shadow); animation: pop .5s var(--spring); transition: transform .25s var(--spring); } .update:hover { transform: translateY(-2px); }
 .update button { display: flex; align-items: center; gap: 12px; min-height: 60px; border-radius: 14px; text-align: left; } .update button:first-child { flex: 1; padding: 8px 6px 8px 14px; } .update .later { padding: 0 12px; }
 .update svg { width: 1.5em; height: 1.5em; } .update .later svg { width: 1.1em; height: 1.1em; } .update b, .update small { display: block; line-height: 1.3; }
 
-/* fotky */
+/* photos */
 #main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 #heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 18px 26px 10px 18px; min-height: 66px; }
 #heading h2 { font-size: 25px; letter-spacing: -.02em; margin-right: 8px; }
 #heading .count { color: var(--soft); margin-right: auto; }
 #wall { flex: 1; min-height: 0; position: relative; }
 #scroller { position: absolute; inset: 0; overflow-y: auto; padding: 0 74px 120px 18px; scrollbar-width: none; } #scroller::-webkit-scrollbar { display: none; }
-/* časová osa */
+/* timeline */
 #rail { position: absolute; top: 0; right: 0; bottom: 0; width: 70px; cursor: pointer; touch-action: none; border-radius: 14px; }
 #rail .year, #rail i { position: absolute; right: 16px; transform: translateY(-50%); pointer-events: none; }
 #rail .year { padding: 1px 7px; border-radius: 7px; font-size: 14px; font-weight: 650; color: var(--soft); background: var(--bg); font-variant-numeric: tabular-nums; transition: color .2s, transform .25s var(--spring); }
@@ -97,7 +97,7 @@ h1, h2, h3, p { margin: 0; text-wrap: balance; }
 #empty { display: grid; justify-items: center; gap: 14px; padding: 12vh 20px; text-align: center; color: var(--soft); }
 #empty img { width: 120px; } #empty h3 { color: var(--ink); font-size: 22px; } #empty p { max-width: 44ch; }
 
-/* štítky */
+/* tags */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 4px 13px; border-radius: 9px; font-weight: 650; background: var(--label); color: var(--label-ink); animation: pop .4s var(--spring); max-width: 100%; }
 .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -112,7 +112,7 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 .tagform input:focus { border-color: var(--main); }
 @keyframes pop { from { transform: scale(.6); opacity: 0; } }
 
-/* lišta výběru */
+/* selection bar */
 #selection { position: fixed; left: 298px; right: 86px; bottom: 18px; z-index: 4; padding: 16px 18px; display: grid; gap: 12px; border-radius: 20px; background: var(--panel); box-shadow: var(--lift), inset 0 0 0 1px var(--line); transform: translateY(calc(100% + 40px)); visibility: hidden; transition: transform .45s var(--ease), visibility .45s; }
 #selection.up { transform: none; visibility: visible; }
 #selection .row { display: flex; gap: 12px; align-items: center; } #selection .row strong { font-size: 18px; margin-right: auto; }
@@ -120,14 +120,14 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 #selection .chips { flex-wrap: nowrap; } #selection .chip { flex: none; max-width: 260px; }
 #selection .scroll, #selection .row > .chips:last-child { overflow-x: auto; } #selection .scroll:not(:has(.chip)) { display: none; }
 
-/* stav hledání */
+/* scan status */
 #status { position: fixed; left: 16px; bottom: 16px; width: 248px; z-index: 3; padding: 12px 14px; border-radius: 14px; background: var(--panel); box-shadow: var(--lift); font-size: 14px; transform: translateY(150%); transition: transform .4s var(--ease); }
 #status.up { transform: none; }
 #status b { display: block; font-size: 15px; } #status small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
 #status::before { content: ""; display: block; height: 4px; border-radius: 2px; margin-bottom: 9px; background: linear-gradient(90deg, var(--wash) 0 35%, var(--main) 50%, var(--wash) 65%) 0 / 300% 100%; animation: slide 1.4s linear infinite; }
 @keyframes slide { from { background-position: 100% 0; } to { background-position: 0 0; } }
 
-/* velká fotka */
+/* large photo */
 #viewer { position: fixed; inset: 0; z-index: 10; display: grid; grid-template-columns: 1fr 350px; background: #0b1311; }
 #stage { position: relative; overflow: hidden; display: grid; place-items: center; min-width: 0; min-height: 0; }
 #stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -145,7 +145,7 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 @keyframes stick { 0% { transform: translateY(-60px) rotate(9deg) scale(1.9); opacity: 0; } 28% { transform: rotate(-4deg) scale(.95); opacity: 1; } 38%, 78% { transform: rotate(-4deg); opacity: 1; } 100% { transform: translateY(18px) rotate(-4deg) scale(.9); opacity: 0; } }
 ::view-transition-group(foto) { animation-duration: .34s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
 
-/* průvodce */
+/* guide */
 #guide { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: var(--bg); overflow: auto; animation: fade .3s; }
 @keyframes fade { from { opacity: 0; } }
 .card { width: min(720px, 92vw); display: grid; justify-items: center; gap: 18px; text-align: center; padding: 24px; animation: rise .5s var(--ease); }
@@ -172,13 +172,13 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 .demo .sticker { left: 60px; bottom: 34px; font-size: 22px; animation: stay .5s var(--spring) both; } @keyframes stay { from { transform: translateY(-50px) rotate(12deg) scale(2); opacity: 0; } to { transform: rotate(-5deg); } }
 .wiggle { animation: wiggle 1.6s 1s infinite; } @keyframes wiggle { 0%, 80%, 100% { transform: none; } 85%, 95% { transform: rotate(-2.5deg) scale(1.04); } 90% { transform: rotate(2.5deg) scale(1.04); } }
 
-/* prohlídka */
+/* tour */
 #tour { position: fixed; inset: 0; z-index: 19; }
 #hole { position: absolute; border-radius: 18px; box-shadow: 0 0 0 4px var(--label), 0 0 0 200vmax #0a1512c4; transition: all .5s var(--ease); }
 #tourcard { position: absolute; width: 340px; padding: 20px; border-radius: 20px; background: var(--panel); box-shadow: var(--lift); display: grid; gap: 10px; transition: left .5s var(--ease), top .5s var(--ease); }
 #tourcard h3 { font-size: 20px; } #tourcard div { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
 
-/* okna a hlášky */
+/* dialogs and toasts */
 .preview { display: flex; align-items: center; gap: 10px; margin: 4px 0 16px; } .preview img { width: 92px; height: 92px; object-fit: cover; border-radius: 12px; background: var(--wash); } .preview b { font-size: 20px; color: var(--soft); }
 dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Consolas, monospace; color: var(--soft); user-select: text; -webkit-user-select: text; }
 dialog { width: min(640px, 92vw); max-height: 86vh; overflow-y: auto; padding: 26px; border: 0; border-radius: 24px; background: var(--panel); color: var(--ink); box-shadow: var(--lift); }

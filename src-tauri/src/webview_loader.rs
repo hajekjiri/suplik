@@ -1,5 +1,5 @@
-//! Aby stačilo poslat jediný .exe: malá knihovna WebView2Loader.dll je zabalená uvnitř
-//! a tyto funkce ji při prvním použití uloží k datům aplikace a předají jí volání.
+//! So that a single .exe is enough to send: the small WebView2Loader.dll is embedded,
+//! and on first use these functions store it with the app data and forward the calls to it.
 use std::ffi::c_void;
 use std::sync::OnceLock;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};

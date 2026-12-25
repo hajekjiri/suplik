@@ -56,44 +56,35 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 
 ## Sestavení
 
-Na Macu, příkazy v `src-tauri`:
+Potřeba je [Rust](https://rustup.rs) a [Node.js](https://nodejs.org), na Linuxu navíc balíčky z `.github/actions/setup/action.yml`. Hotový program pro systém, na kterém právě jste:
 
 ```bash
-brew install rustup mingw-w64
-rustup target add x86_64-pc-windows-gnu x86_64-apple-darwin
-cargo test
-node --test ../tools/test_update.mjs
+tools/build.sh dist/Suplik
 ```
 
-Windows, jediný soubor `suplik.exe`:
+Testy:
 
 ```bash
-cargo build --release --features custom-protocol --target x86_64-pc-windows-gnu --target-dir target-win
-```
-
-Mac, Apple i Intel:
-
-```bash
-npx @tauri-apps/cli@2 build --bundles app --target universal-apple-darwin
-```
-
-Linux, v Dockeru, z kořene projektu:
-
-```bash
-sh tools/build_linux.sh
-```
-
-Celé vydání na GitHub, s podpisovým klíčem v `~/.config/suplik/podpis.key`:
-
-```bash
-sh tools/release.sh
+cd src-tauri && cargo test && node --test ../tools/test_update.mjs
 ```
 
 Rozhraní v prohlížeči na http://127.0.0.1:4173:
 
 ```bash
-SUPLIK_DATA=/tmp/suplik cargo run --example dev_server -- /cesta/k/fotkam
+cd src-tauri && SUPLIK_DATA=/tmp/suplik cargo run --example dev_server -- /cesta/k/fotkam
 ```
+
+## Vydání
+
+Změny se průběžně zapisují do sekce `Unreleased` v `CHANGELOG.md`. Verze se vydá na GitHubu: Actions, Release, Run workflow a volba patch, minor nebo major:
+
+1. Ověří se, že poslední commit v `main` prošel zkouškami.
+2. Zvedne se číslo verze a programy se sestaví, každý na svém systému.
+3. Podepíšou se a nahrají jako předběžné vydání.
+4. Na všech třech systémech se na ně aktualizuje starší verze a zkontroluje se okno.
+5. Teprve pak se vydání označí jako hlavní a nové číslo se zapíše do `main`.
+
+Podpisový klíč je v prostředí `release` jako tajný údaj `SIGNING_KEY`: 32 bajtů Ed25519 zapsaných šestnáctkově. Veřejná část je v `src-tauri/data/update-key.pub`.
 
 ## Poděkování
 
@@ -101,4 +92,4 @@ Místa: [GeoNames](https://www.geonames.org), CC BY 4.0. Ukázkové fotky: [raw.
 
 ## Licence
 
-Šuplík je pod licencí [MIT](LICENSE). Licence použitých knihoven a dat jsou v [ui/licence.txt](ui/licence.txt) a v aplikaci v Nápovědě. Změny jsou v [CHANGELOG.md](CHANGELOG.md).
+Šuplík je pod licencí [MIT](LICENSE). Licence použitých knihoven a dat jsou v [ui/licenses.txt](ui/licenses.txt) a v aplikaci v Nápovědě. Změny jsou v [CHANGELOG.md](CHANGELOG.md).

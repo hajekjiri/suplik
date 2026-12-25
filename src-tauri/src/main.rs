@@ -18,12 +18,12 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
         }
         "reveal" => {
             let id = args["id"].as_i64().unwrap_or(-1);
-            let f = state.lib.db().file(id).ok_or("Fotka už tu není.")?;
+            let f = state.lib.db().file(id).ok_or("The photo is gone.")?;
             tauri_plugin_opener::reveal_item_in_dir(&f.path).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
         "update_install" => {
-            let program = update::install()?;
+            let program = update::install(None)?;
             update::relaunch(&program).map_err(|e| e.to_string())?;
             app.exit(0);
             Ok(Value::Null)
@@ -38,9 +38,10 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
 
 fn main() {
     update::wait_for_old();
-    // Aktualizace bez okna, hlavně pro zkoušení: suplik --aktualizovat
-    if std::env::args().any(|a| a == "--aktualizovat") {
-        let done = update::install().and_then(|p| update::relaunch(&p).map_err(|e| e.to_string()));
+    // Update without a window: “--update” takes the latest stable release, “--update 1.2.0” exactly that one.
+    let mut args = std::env::args().skip_while(|a| a != "--update");
+    if args.next().is_some() {
+        let done = update::install(args.next().as_deref()).and_then(|p| update::relaunch(&p).map_err(|e| e.to_string()));
         if let Err(e) = &done { eprintln!("{e}") }
         std::process::exit(done.is_err().into());
     }
@@ -68,13 +69,13 @@ fn main() {
             let home = app.path().home_dir()?.to_string_lossy().to_string();
             let lib = suplik::open(&data, &home)?;
             lib.start();
-            // Když nová verze vydrží běžet, předchozí už není potřeba.
+            // Once the new version has kept running, the previous one is no longer needed.
             std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(10)); update::clean() });
-            thumbs::prepare(lib.clone(), data.join("nahledy"));
-            app.manage(App { lib, pool: thumbs::Pool::start(), thumbs: data.join("nahledy") });
+            thumbs::prepare(lib.clone(), data.join("thumbs"));
+            app.manage(App { lib, pool: thumbs::Pool::start(), thumbs: data.join("thumbs") });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![call])
         .run(tauri::generate_context!())
-        .expect("Šuplík se nepodařilo spustit");
+        .expect("failed to start Šuplík");
 }

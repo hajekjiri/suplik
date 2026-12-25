@@ -1,0 +1,175 @@
+name: Release
+run-name: Release ${{ inputs.bump }}
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: What to release
+        type: choice
+        options: [patch, minor, major]
+        required: true
+permissions: { contents: read }
+concurrency: { group: release }
+jobs:
+  prepare:
+    name: Prepare
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions: { contents: write, actions: read }
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+      sha: ${{ steps.bump.outputs.sha }}
+      previous: ${{ steps.previous.outputs.tag }}
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Require green CI for this commit
+        run: |
+          result=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push --limit 1 --json conclusion --jq '.[0].conclusion')
+          test "$result" = success || { echo "::error::CI for $GITHUB_SHA is '$result', not success."; exit 1; }
+      - name: Bump the version on a release branch
+        id: bump
+        env: { BUMP: '${{ inputs.bump }}' }
+        run: |
+          version=$(python3 tools/bump.py "$BUMP")
+          # Leftovers of a failed attempt at the same version. A stable release is never touched.
+          if state=$(gh release view "v$version" --json isPrerelease,isDraft --jq '.isPrerelease or .isDraft' 2>/dev/null); then
+            test "$state" = true || { echo "::error::v$version is already released."; exit 1; }
+            gh release delete "v$version" --cleanup-tag --yes
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qam "Release $version"
+          git push -f origin "HEAD:refs/heads/release/v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Find the previous release that can update itself
+        id: previous
+        run: |
+          tag=$(gh release view --json tagName,assets --jq 'select(any(.assets[]; .name == "update.json")) | .tagName' 2>/dev/null || true)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+  build:
+    name: Build (${{ matrix.name }})
+    needs: prepare
+    strategy:
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, file: Suplik.exe }
+          - { name: macOS, os: macos-latest, file: Suplik-Mac.zip, targets: x86_64-apple-darwin aarch64-apple-darwin }
+          - { name: Linux, os: ubuntu-22.04, file: Suplik-Linux.AppImage }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    env:
+      # The C runtime goes inside, so that a single .exe is enough on any computer.
+      RUSTFLAGS: ${{ matrix.name == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+      NO_STRIP: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { ref: '${{ needs.prepare.outputs.sha }}', persist-credentials: false }
+      - uses: ./.github/actions/setup
+        with: { cache: release, targets: '${{ matrix.targets }}' }
+      - name: Build
+        run: bash tools/build.sh "out/${{ matrix.file }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: 'build-${{ matrix.name }}', path: 'out/*', if-no-files-found: error }
+      # Until there is a release that can update itself, the update is tried from the same code marked as an old version.
+      - name: Build an old version for the smoke test
+        if: needs.prepare.outputs.previous == ''
+        run: |
+          python3 - <<'PY'
+          import re, pathlib
+          for name, pattern, new in (('Cargo.toml', r'(?m)^version = ".+"', 'version = "0.0.1"'), ('tauri.conf.json', r'"version": ".+?"', '"version": "0.0.1"')):
+              p = pathlib.Path('src-tauri', name)
+              p.write_text(re.sub(pattern, new, p.read_text('utf-8'), count=1), 'utf-8')
+          PY
+          bash tools/build.sh "old/${{ matrix.file }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: needs.prepare.outputs.previous == ''
+        with: { name: 'old-${{ matrix.name }}', path: 'old/*', if-no-files-found: error }
+  sign:
+    name: Sign and upload
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release # the only place with the signing key; compiles nothing and runs no third-party code
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { ref: '${{ needs.prepare.outputs.sha }}', persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: build-*, path: dist, merge-multiple: true }
+      - run: python3 tools/make_manifest.py
+      - name: Sign
+        env: { SIGNING_KEY: '${{ secrets.SIGNING_KEY }}' }
+        run: sh tools/sign.sh dist/update.json
+      - name: Upload as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          gh release create "v$VERSION" --prerelease --target "$SHA" --title "Šuplík $VERSION" --notes-file dist/notes.md \
+            dist/Suplik.exe dist/Suplik-Mac.zip dist/Suplik-Linux.AppImage dist/update.json dist/update.json.sig
+  smoke-test:
+    name: Smoke test (${{ matrix.name }})
+    needs: [prepare, sign]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, file: Suplik.exe }
+          - { name: macOS, os: macos-latest, file: Suplik-Mac.zip }
+          - { name: Linux, os: ubuntu-24.04, file: Suplik-Linux.AppImage }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    env: { PYTHONUTF8: '1', FILE: '${{ matrix.file }}', PREVIOUS: '${{ needs.prepare.outputs.previous }}', VERSION: '${{ needs.prepare.outputs.version }}' }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { ref: '${{ needs.prepare.outputs.sha }}', persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: env.PREVIOUS == ''
+        with: { name: 'old-${{ matrix.name }}', path: old }
+      - if: env.PREVIOUS != ''
+        run: mkdir old && curl -sSfL --retry 3 -o "old/$FILE" "https://github.com/$GITHUB_REPOSITORY/releases/download/$PREVIOUS/$FILE"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb imagemagick dbus-x11 fuse3 libgl1 libegl1 libgles2 fonts-dejavu-core
+      - name: Update the old version to the new one
+        run: |
+          python3 -m venv venv && . venv/$([ "$RUNNER_OS" = Windows ] && echo Scripts || echo bin)/activate && pip install -q pillow==12.0.0
+          case "$RUNNER_OS" in
+            Windows) mv "old/$FILE" "old/Šuplík.exe"; python tools/smoke_test.py "old/Šuplík.exe" "$VERSION" ;;
+            macOS) ditto -x -k "old/$FILE" old; python tools/smoke_test.py "old/Šuplík.app" "$VERSION" ;;
+            Linux) xvfb-run -a -s '-screen 0 1300x880x24' dbus-run-session -- python tools/smoke_test.py "old/$FILE" "$VERSION" ;;
+          esac
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: 'screenshot-${{ matrix.name }}', path: 'screenshots/*' }
+  publish:
+    name: Publish
+    needs: [prepare, smoke-test]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions: { contents: write }
+    env: { GH_TOKEN: '${{ github.token }}', VERSION: '${{ needs.prepare.outputs.version }}' }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { ref: main, fetch-depth: 0 }
+      - name: Merge the version bump into main
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git merge --no-edit "origin/release/v$VERSION"
+          git push origin main
+          git push origin --delete "release/v$VERSION"
+      - name: Offer the release to everyone
+        run: |
+          gh release edit "v$VERSION" --prerelease=false --latest
+          for i in 1 2 3 4 5 6; do
+            found=$(curl -sSfL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/update.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])' || true)
+            [ "$found" = "$VERSION" ] && exit 0; sleep 10
+          done
+          echo "::error::The latest release still says '$found'."; exit 1

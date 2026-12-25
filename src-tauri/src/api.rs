@@ -1,4 +1,4 @@
-//! Jediné místo, kudy okno mluví s jádrem. Používá ho aplikace i vývojový server.
+//! The only way the window talks to the core. Shared by the app and the dev server.
 use crate::db::Filter;
 use crate::library::Library;
 use crate::update;
@@ -37,26 +37,26 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
             let left = lib.remove(&a.ids, |files| {
                 #[allow(unused_mut)]
                 let mut bin = trash::TrashContext::default();
-                // Bez Finderu, aby macOS nechtěl další povolení.
+                // Without Finder, so macOS does not ask for another permission.
                 #[cfg(target_os = "macos")]
                 trash::macos::TrashContextExtMacos::set_delete_method(&mut bin, trash::macos::DeleteMethod::NsFileManager);
                 if bin.delete_all(files).is_err() { for f in files { if f.exists() { let _ = bin.delete(f); } } }
             }).map_err(err)?;
             Ok(json!({ "left": left }))
         }
-        // Jen pro disky bez Koše a až po dalším potvrzení.
+        // Only for volumes without a trash, and only after a second confirmation.
         "delete_forever" => Ok(json!({ "left": lib.remove(&a.ids, |files| for f in files { let _ = std::fs::remove_file(f); }).map_err(err)? })),
         "onboarded" => write!(lib.db().set("onboarded", &true)),
         "whole" => { let on = a.n != 0; settings(lib, |l| l.db().set("whole", &on)) }
         "add_folder" => {
-            // macOS hlásí změny pod skutečnou cestou, ne pod odkazem
+            // macOS reports changes under the real path, not under the symlink
             let p = if cfg!(windows) { a.path } else { std::fs::canonicalize(&a.path).ok().and_then(|p| p.into_os_string().into_string().ok()).unwrap_or(a.path) };
             edit(lib, "folders", |l| if !p.is_empty() && !l.contains(&p) { l.push(p.clone()) })?;
             edit(lib, "excluded", |l| l.retain(|e| !lib.rules.under(e, &p)))
         }
         "remove_folder" => edit(lib, "folders", |l| l.retain(|p| *p != a.path)),
         "hide_folder" => {
-            let file = lib.db().file(a.id).ok_or("Fotka už tu není.")?;
+            let file = lib.db().file(a.id).ok_or("The photo is gone.")?;
             let Some(dir) = lib.rules.parent(&file.path).map(str::to_string) else { return Ok(Value::Null) };
             edit(lib, "excluded", |l| if !l.contains(&dir) { l.push(dir.clone()) })?;
             Ok(json!(dir))
@@ -64,14 +64,14 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
         "unhide_folder" => edit(lib, "excluded", |l| l.retain(|p| *p != a.path)),
         "min_size" => settings(lib, |l| l.db().set("min_size", &a.n.max(0))),
         "update_check" => {
-            let m = update::latest()?;
-            // Dokud pro tenhle systém soubor není, nová verze se nenabízí.
+            let m = update::manifest(None)?;
+            // Until there is a file for this system, the new version is not offered.
             let version = if m.files.contains_key(update::os()) { m.version } else { env!("CARGO_PKG_VERSION").into() };
             Ok(json!({ "version": version, "notes": m.notes }))
         }
         "update_progress" => { let (done, all) = *update::PROGRESS.lock().unwrap(); Ok(json!({ "done": done, "all": all })) }
         "rescan" => { lib.rescan(); Ok(Value::Null) }
-        _ => Err(format!("Neznámý příkaz {cmd}")),
+        _ => Err(format!("Unknown command {cmd}")),
     }
 }
 fn settings(lib: &Library, f: impl FnOnce(&Library) -> rusqlite::Result<()>) -> Result<Value, String> {

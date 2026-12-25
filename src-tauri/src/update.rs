@@ -1,7 +1,7 @@
-//! Aktualizace z GitHub Releases: ověřit podpis, stáhnout, zkontrolovat otisk, vyměnit program a znovu ho spustit.
+//! Updates from GitHub Releases: verify the signature, download, check the hash, swap the program and start it again.
 //!
-//! U každého vydání leží `aktualizace.json` a jeho podpis. Podepsat ho umí jen držitel klíče, takže ani kdo by
-//! ovládl GitHub nebo síť, nepodstrčí vlastní program. Podepsaný soubor obsahuje i otisky všech verzí programu.
+//! Every release carries `update.json` and its signature. Only the key holder can sign it, so not even someone who
+//! took over GitHub or the network could slip in their own program. The signed file also holds the hash of every build.
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -14,9 +14,9 @@ use std::time::Duration;
 
 const RELEASES: &str = "https://github.com/hajekjiri/suplik/releases";
 pub const PAGE: &str = "https://github.com/hajekjiri/suplik/releases/latest";
-const KEY: &str = include_str!("../data/podpis.pub");
-/// Argument, kterým nová verze pozná, že má počkat na konec té staré.
-pub const WAIT: &str = "--po-aktualizaci";
+const KEY: &str = include_str!("../data/update-key.pub");
+/// Argument telling the new version to wait until the old one has ended.
+pub const WAIT: &str = "--after-update";
 const MAX_SIZE: u64 = 300 << 20;
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
@@ -24,16 +24,16 @@ pub struct Target { pub name: String, pub size: u64, pub sha256: String }
 #[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct Manifest { pub version: String, #[serde(default)] pub notes: Vec<String>, pub files: HashMap<String, Target> }
 
-/// Staženo a celkem bajtů, pro ukazatel průběhu.
+/// Bytes downloaded and total, for the progress bar.
 pub static PROGRESS: Mutex<(u64, u64)> = Mutex::new((0, 0));
 
 pub const fn os() -> &'static str {
     if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "mac" } else { "linux" }
 }
 fn base() -> String {
-    // Jen ve vývojovém sestavení jde vydání načíst odjinud.
+    // Only development builds can load releases from elsewhere.
     #[cfg(debug_assertions)]
-    if let Ok(u) = std::env::var("SUPLIK_VYDANI") { return u }
+    if let Ok(u) = std::env::var("SUPLIK_RELEASES_URL") { return u }
     RELEASES.into()
 }
 fn get(url: &str) -> Result<ureq::Body, String> {
@@ -56,12 +56,12 @@ fn parts(v: &str) -> Option<[u32; 3]> {
 pub fn newer(a: &str, b: &str) -> bool { matches!((parts(a), parts(b)), (Some(a), Some(b)) if a > b) }
 
 pub fn verify(key: &str, data: &[u8], signature: &str) -> Result<Manifest, String> {
-    let key: [u8; 32] = unhex(key).ok_or("Vadný klíč.")?;
-    let sig: [u8; 64] = unhex(signature).ok_or("Vadný podpis.")?;
-    VerifyingKey::from_bytes(&key).and_then(|k| k.verify_strict(data, &Signature::from_bytes(&sig))).map_err(|_| "Podpis aktualizace nesouhlasí.")?;
+    let key: [u8; 32] = unhex(key).ok_or("Malformed key.")?;
+    let sig: [u8; 64] = unhex(signature).ok_or("Malformed signature.")?;
+    VerifyingKey::from_bytes(&key).and_then(|k| k.verify_strict(data, &Signature::from_bytes(&sig))).map_err(|_| "The update signature does not match.")?;
     let m: Manifest = serde_json::from_slice(data).map_err(|e| e.to_string())?;
     if parts(&m.version).is_none() || m.files.values().any(|f| f.name.contains(['/', '\\', ':']) || f.name.contains("..") || f.size > MAX_SIZE) {
-        return Err("Popis aktualizace nemá očekávanou podobu.".into());
+        return Err("Unexpected shape of the update manifest.".into());
     }
     Ok(m)
 }
@@ -73,41 +73,49 @@ pub fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
 }
 pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 
-pub fn latest() -> Result<Manifest, String> {
-    let url = format!("{}/latest/download/aktualizace.json", base());
-    verify(KEY, &small(&url)?, &String::from_utf8_lossy(&small(&format!("{url}.sig"))?))
+/// Manifest of the latest stable release, or of exactly the given version.
+pub fn manifest(version: Option<&str>) -> Result<Manifest, String> {
+    let folder = match version {
+        None => format!("{}/latest/download", base()),
+        Some(v) if parts(v).is_some() => format!("{}/download/v{v}", base()),
+        Some(v) => return Err(format!("{v} is not a version number.")),
+    };
+    let url = format!("{folder}/update.json");
+    let m = verify(KEY, &small(&url)?, &String::from_utf8_lossy(&small(&format!("{url}.sig"))?))?;
+    if version.is_some_and(|v| v != m.version) { return Err("The release manifest is for a different version.".into()) }
+    Ok(m)
 }
 
-/// Co se vymění: soubor programu, na Macu celá složka .app.
+/// What gets swapped: the program file, on macOS the whole .app folder.
 #[derive(Debug, PartialEq)]
 pub struct Place { pub current: PathBuf }
 pub fn place() -> Result<Place, String> {
-    let exe = if cfg!(target_os = "linux") { std::env::var_os("APPIMAGE").map(PathBuf::from).ok_or("Program neběží jako AppImage.")? } else { std::env::current_exe().map_err(|e| e.to_string())? };
-    let current = if cfg!(target_os = "macos") { exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).ok_or("Program neběží jako aplikace.")?.to_path_buf() } else { exe };
-    // macOS spouští čerstvě stažené aplikace z dočasné složky jen pro čtení, dokud se nepřesunou.
-    if current.to_string_lossy().contains("/AppTranslocation/") { return Err("PRESUNOUT".into()) }
-    let probe = beside(&current, "zkouska");
-    File::create(&probe).map_err(|_| "Do složky s programem nejde zapisovat.")?;
+    let exe = if cfg!(target_os = "linux") { std::env::var_os("APPIMAGE").map(PathBuf::from).ok_or("Not running as an AppImage.")? } else { std::env::current_exe().map_err(|e| e.to_string())? };
+    let current = if cfg!(target_os = "macos") { exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).ok_or("Not running as an app bundle.")?.to_path_buf() } else { exe };
+    // macOS runs freshly downloaded apps from a read-only temporary folder until they are moved.
+    if current.to_string_lossy().contains("/AppTranslocation/") { return Err("MOVE_APP".into()) }
+    let probe = beside(&current, "probe");
+    File::create(&probe).map_err(|_| "The program folder is not writable.")?;
     let _ = std::fs::remove_file(probe);
     Ok(Place { current })
 }
-/// Skrytý soubor hned vedle programu, tedy na stejném disku, aby výměna byla jen přejmenování.
+/// A hidden file right next to the program, so on the same disk, which makes the swap a mere rename.
 fn beside(current: &Path, what: &str) -> PathBuf {
     current.with_file_name(format!(".{}.{what}", current.file_name().unwrap_or_default().to_string_lossy()))
 }
-/// Vymění program. Když druhý krok selže, vrátí ten původní.
+/// Swaps the program. If the second step fails, the original is put back.
 pub fn swap(current: &Path, new: &Path) -> std::io::Result<()> {
-    let old = beside(current, "stary");
+    let old = beside(current, "old");
     remove(&old);
-    std::fs::rename(current, &old)?; // běžící program jde přejmenovat i ve Windows, přepsat ne
+    std::fs::rename(current, &old)?; // a running program can be renamed even on Windows, but not overwritten
     std::fs::rename(new, current).inspect_err(|_| { let _ = std::fs::rename(&old, current); })
 }
 fn remove(p: &Path) { let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }; }
-/// Po úspěšném startu nové verze uklidí tu předchozí.
+/// After the new version has started fine, cleans up the previous one.
 pub fn clean() {
-    if let Ok(p) = place() { for what in ["stary", "novy", "stazeny"] { remove(&beside(&p.current, what)) } }
+    if let Ok(p) = place() { for what in ["old", "new", "download"] { remove(&beside(&p.current, what)) } }
 }
-/// Zkopíruje data a cestou počítá otisk; nesouhlasící soubor smaže.
+/// Copies the data and hashes it on the way; a file that does not match is deleted.
 pub fn save(from: &mut dyn Read, to: &Path, t: &Target, mut progress: impl FnMut(u64)) -> Result<(), String> {
     let result = (|| {
         let (mut out, mut hash, mut done, mut buf) = (File::create(to).map_err(|e| e.to_string())?, Sha256::new(), 0u64, vec![0; 64 << 10]);
@@ -115,43 +123,43 @@ pub fn save(from: &mut dyn Read, to: &Path, t: &Target, mut progress: impl FnMut
             let n = from.read(&mut buf).map_err(|e| e.to_string())?;
             if n == 0 { break }
             done += n as u64;
-            if done > t.size { return Err("Stažený soubor je větší, než má být.".to_string()) }
+            if done > t.size { return Err("The downloaded file is larger than expected.".to_string()) }
             hash.update(&buf[..n]);
             out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
             progress(done);
         }
         out.sync_all().map_err(|e| e.to_string())?;
-        if done != t.size || hex(&hash.finalize()) != t.sha256.to_lowercase() { return Err("Stažený soubor nesouhlasí s otiskem.".into()) }
+        if done != t.size || hex(&hash.finalize()) != t.sha256.to_lowercase() { return Err("The downloaded file does not match its hash.".into()) }
         Ok(())
     })();
     if result.is_err() { remove(to) }
     result
 }
-/// Stáhne, ověří a vymění. Vrací cestu, kterou má nový program běžet.
-pub fn install() -> Result<PathBuf, String> {
+/// Downloads, verifies and swaps. Returns the path of the new program.
+pub fn install(version: Option<&str>) -> Result<PathBuf, String> {
     static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.try_lock().map_err(|_| "Aktualizace už běží.")?;
-    let m = latest()?; // znovu a s podpisem, ne z toho, co drží okno
-    if !newer(&m.version, env!("CARGO_PKG_VERSION")) { return Err("Není co aktualizovat.".into()) }
-    let t = m.files.get(os()).ok_or("Pro tento systém nová verze zatím není.")?;
+    let _one = ONE.try_lock().map_err(|_| "An update is already running.")?;
+    let m = manifest(version)?; // again and with the signature, not what the window holds
+    if !newer(&m.version, env!("CARGO_PKG_VERSION")) { return Err("Nothing to update.".into()) }
+    let t = m.files.get(os()).ok_or("This release has no build for this system.")?;
     let current = place()?.current;
-    let (down, new) = (beside(&current, "stazeny"), beside(&current, "novy"));
+    let (down, new) = (beside(&current, "download"), beside(&current, "new"));
     remove(&new);
     *PROGRESS.lock().unwrap() = (0, t.size);
     let mut body = get(&format!("{}/download/v{}/{}", base(), m.version, t.name))?;
     save(&mut body.as_reader(), &down, t, |n| PROGRESS.lock().unwrap().0 = n)?;
     prepare(&down, &new)?;
-    swap(&current, &new).map_err(|e| format!("Program se nepovedlo vyměnit: {e}"))?;
+    swap(&current, &new).map_err(|e| format!("Could not swap the program: {e}"))?;
     remove(&down);
     Ok(current)
 }
 #[cfg(target_os = "macos")]
 fn prepare(down: &Path, new: &Path) -> Result<(), String> {
     let run = |c: &str, a: &[&std::ffi::OsStr]| std::process::Command::new(c).args(a).status().is_ok_and(|s| s.success());
-    if !run("/usr/bin/ditto", &["-x".as_ref(), "-k".as_ref(), down.as_ref(), new.as_ref()]) { return Err("Stažený balíček nejde rozbalit.".into()) }
-    let app = std::fs::read_dir(new).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "app")).ok_or("V balíčku chybí aplikace.")?;
-    if !run("/usr/bin/codesign", &["--verify".as_ref(), "--deep".as_ref(), app.as_ref()]) { return Err("Nová aplikace je poškozená.".into()) }
-    let tmp = new.with_extension("rozbaleny");
+    if !run("/usr/bin/ditto", &["-x".as_ref(), "-k".as_ref(), down.as_ref(), new.as_ref()]) { return Err("The downloaded archive cannot be unpacked.".into()) }
+    let app = std::fs::read_dir(new).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "app")).ok_or("The archive contains no app.")?;
+    if !run("/usr/bin/codesign", &["--verify".as_ref(), "--deep".as_ref(), app.as_ref()]) { return Err("The new app is damaged.".into()) }
+    let tmp = new.with_extension("unpacked");
     remove(&tmp);
     std::fs::rename(&app, &tmp).map_err(|e| e.to_string())?;
     remove(new);
@@ -163,7 +171,7 @@ fn prepare(down: &Path, new: &Path) -> Result<(), String> {
     std::fs::set_permissions(down, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
     std::fs::rename(down, new).map_err(|e| e.to_string())
 }
-/// Spustí novou verzi tak, aby počkala, až tahle skončí: konec pozná podle zavřené roury na vstupu.
+/// Starts the new version so that it waits for this one to end, which it learns from its stdin pipe closing.
 pub fn relaunch(program: &Path) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     let mut c = if cfg!(target_os = "macos") {
@@ -173,19 +181,19 @@ pub fn relaunch(program: &Path) -> std::io::Result<()> {
     } else {
         let mut c = Command::new(program);
         c.arg(WAIT);
-        // Proměnné staré AppImage by novou poslaly do její už odpojené složky.
+        // The old AppImage's variables would point the new one to a folder already unmounted.
         for v in ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "LD_LIBRARY_PATH", "GTK_PATH", "GTK_EXE_PREFIX", "GTK_DATA_PREFIX", "GDK_PIXBUF_MODULE_FILE", "GIO_EXTRA_MODULES", "GSETTINGS_SCHEMA_DIR", "PYTHONHOME"] { if cfg!(target_os = "linux") { c.env_remove(v); } }
         c
     };
     let child = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-    std::mem::forget(child); // roura se zavře až s koncem tohoto procesu
+    std::mem::forget(child); // the pipe closes only when this process ends
     Ok(())
 }
-/// Volá se jako první věc v programu.
+/// Must be the first thing the program does.
 pub fn wait_for_old() {
     if !std::env::args().any(|a| a == WAIT) { return }
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || { let _ = std::io::stdin().read_to_end(&mut vec![]); let _ = tx.send(()); });
     let _ = rx.recv_timeout(Duration::from_secs(20));
-    std::thread::sleep(Duration::from_millis(300)); // než systém uvolní zámek jediné spuštěné aplikace
+    std::thread::sleep(Duration::from_millis(300)); // until the system releases the single-instance lock
 }

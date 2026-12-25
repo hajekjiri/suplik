@@ -1,4 +1,4 @@
-"""Vypíše licence knihoven, které jsou uvnitř programu. Použití: python3 -I tools/make_licenses.py > ui/licence.txt"""
+"""Lists licenses of the libraries inside the program. Usage: python3 -I tools/make_licenses.py > ui/licenses.txt"""
 import json, subprocess
 from pathlib import Path
 root = Path(__file__).parent.parent
@@ -6,7 +6,7 @@ used = {}
 for t in ('x86_64-pc-windows-gnu', 'aarch64-apple-darwin', 'x86_64-unknown-linux-gnu'):
     m = json.loads(subprocess.check_output(['cargo', 'metadata', '--format-version=1', '--filter-platform', t], cwd=root / 'src-tauri'))
     deps, seen, todo = {n['id']: n for n in m['resolve']['nodes']}, set(), [m['resolve']['root']]
-    while todo:  # jen to, co se opravdu dostane do programu, ne nástroje pro sestavení
+    while todo:  # only what really ends up in the program, not build tools
         i = todo.pop()
         if i in seen: continue
         seen.add(i)

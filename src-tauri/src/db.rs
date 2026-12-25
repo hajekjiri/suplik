@@ -1,4 +1,4 @@
-//! Databáze: cache nalezených fotek a štítky. Do samotných fotek se nikdy nezapisuje.
+//! Database: cache of found photos, and tags. The photos themselves are never written to.
 use crate::meta::{self, Meta};
 use crate::rules::{Rules, fold, nfc};
 use rusqlite::{Connection, OptionalExtension, Result, Row, params, params_from_iter, types::Value as Sql};
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS dismissed(
   photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE, key TEXT NOT NULL, PRIMARY KEY(photo_id, key)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
-/// Návrh, který uživatel ještě nepotvrdil ani neodmítl.
+/// A suggestion the user has neither accepted nor dismissed yet.
 const OPEN: &str = "NOT EXISTS(SELECT 1 FROM photo_tags x JOIN tags t ON t.id=x.tag_id WHERE x.photo_id=s.photo_id AND t.key=s.key)
   AND NOT EXISTS(SELECT 1 FROM dismissed d WHERE d.photo_id=s.photo_id AND d.key=s.key)";
 
@@ -78,7 +78,7 @@ impl Db {
         con.set_prepared_statement_cache_capacity(64);
         Ok(Self { con, rules, undo: vec![] })
     }
-    /// Další spojení jen pro čtení: v režimu WAL nečeká na právě probíhající zápis.
+    /// Another read-only connection: in WAL mode it does not wait for a write in progress.
     pub fn reader(file: &Path, rules: Rules) -> Result<Self> {
         let con = Connection::open(file)?;
         con.execute_batch("PRAGMA query_only=ON;")?;
@@ -104,7 +104,7 @@ impl Db {
         r
     }
 
-    // ---- cache souborů ----
+    // ---- file cache ----
     pub fn known(&self) -> Result<HashMap<String, Known>> {
         let mut st = self.con.prepare(&format!("SELECT {KNOWN},key FROM photos"))?;
         st.query_map([], |r| Ok((r.get(6)?, known(r)?)))?.collect()
@@ -112,19 +112,19 @@ impl Db {
     pub fn apply(&mut self, recs: &[Rec]) -> Result<Vec<i64>> {
         self.tx(|db| recs.iter().map(|r| db.apply_one(r)).collect())
     }
-    /// Přesunutý nebo přejmenovaný soubor si nechá své číslo, a tím i štítky.
+    /// A moved or renamed file keeps its id, and with it its tags.
     fn apply_one(&self, f: &Rec) -> Result<i64> {
         let key = self.rules.key(&f.path);
         let mut row = self.con.prepare_cached(&format!("SELECT {KNOWN} FROM photos WHERE key=?"))?.query_row([&key], known).optional()?;
         let same = row.as_ref().is_some_and(|r| r.size == f.size && r.mtime == f.mtime);
         if !same && let Some(moved) = self.find_moved(f, row.as_ref().map_or(-1, |r| r.id))? {
-            // Na cílové cestě byl jiný snímek: uvolní místo, jeho štítky ale zůstanou dohledatelné.
+            // A different photo used to be at the target path: free the path, but keep its tags recoverable.
             if let Some(old) = &row {
                 self.con.execute("UPDATE photos SET key=?, missing=1 WHERE id=?", params![format!("{key}\0{}", old.id), old.id])?;
             }
             row = Some(moved);
         }
-        // Soubor jen v cloudu se nečte; pokud se nezměnil, platí dřív zjištěné údaje.
+        // Cloud-only files are not read; if unchanged, what we learned earlier still holds.
         let meta = match (&f.meta, &row) {
             (Some(m), _) => m.clone(),
             (None, Some(r)) if r.size == f.size && r.mtime == f.mtime =>
@@ -181,14 +181,14 @@ impl Db {
         Ok(())
     }
 
-    /// Nejnovější fotky, kterým ještě chybí náhled.
+    /// Newest photos that still have no thumbnail.
     pub fn without_thumb(&self, among: i64) -> Result<Vec<i64>> {
         self.con.prepare_cached("SELECT id FROM (SELECT id,thumb_v,offline FROM photos WHERE missing=0 ORDER BY sort DESC, id LIMIT ?) WHERE thumb_v='' AND offline=0")?
             .query_map([among], |r| r.get(0))?.collect()
     }
 
-    // ---- čtení ----
-    /// Čísla fotek od nejnovější, každé s rokem a měsícem kvůli nadpisům.
+    // ---- reading ----
+    /// Photo ids from the newest, each with its year and month for the headings.
     pub fn list(&self, f: &Filter) -> Result<Vec<(i64, i64)>> {
         let mut sql = "SELECT p.id, p.sort FROM photos p WHERE p.missing=0".to_string();
         let mut args: Vec<Sql> = vec![];
@@ -243,7 +243,7 @@ impl Db {
         })
     }
 
-    // ---- štítky ----
+    // ---- tags ----
     fn remember(&mut self, u: Undo) {
         self.undo.push(u);
         if self.undo.len() > 50 { self.undo.remove(0); }
@@ -306,7 +306,7 @@ impl Db {
             Ok(Done { n, name: String::new() })
         })
     }
-    /// Přejmenování na už existující název oba štítky sloučí.
+    /// Renaming to an existing name merges both tags.
     pub fn rename_tag(&mut self, id: i64, name: &str) -> Result<()> {
         let (name, key) = (clean(name), fold(&clean(name)));
         if key.is_empty() { return Ok(()) }

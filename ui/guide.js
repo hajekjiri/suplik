@@ -1,4 +1,4 @@
-// Průvodce prvním spuštěním a prohlídka. Jakmile se najdou první fotky, ukazuje je místo kreslených.
+// First-run guide and tour. As soon as the first photos are found, they replace the drawn ones.
 import { $, call, foto, h, icon, num, photosN } from './lib.js'
 
 const ART = [['#8ecbe8', '#3f8f6d'], ['#f6b73c', '#e2703a'], ['#c9b6e4', '#6a5a9e'], ['#f3c6c0', '#b3566b'], ['#bfe0b0', '#3b7a57']]

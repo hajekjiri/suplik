@@ -15,7 +15,7 @@ const openKinds = new Set()
 document.querySelectorAll('[data-icon]').forEach(e => e.append(icon(e.dataset.icon)))
 const guard = f => async (...a) => { try { return await f(...a) } catch (e) { console.error(e); toast('Tohle se nepovedlo. Zkuste to prosím znovu.') } }
 
-// ---------- načtení a obnova ----------
+// ---------- loading and refresh ----------
 let running = null, again = false
 function refresh() {
   if (running) { again = true; return running }
@@ -51,7 +51,7 @@ function setFilter(f) {
   return refresh()
 }
 
-// ---------- postranní panel ----------
+// ---------- sidebar ----------
 function drawer(cls, ic, name, n, on, click) {
   return h('button.drawer' + cls + (on ? '.on' : ''), { onclick: click, title: name, 'aria-pressed': String(on) }, icon(ic), h('span', name), h('span.n', num(n)))
 }
@@ -81,7 +81,7 @@ function drawSide() {
   $('side').scrollTop = top
 }
 
-// ---------- nové verze ----------
+// ---------- new versions ----------
 function updateCard() {
   const u = update.known(state.version)
   return u ? [h('div.update', h('button', { onclick: () => updateDialog(u) }, icon('gift'), h('span', h('b', 'Je tu nová verze'), h('small', `Šuplík ${u.version}`))),
@@ -107,14 +107,14 @@ async function install(u) {
   try { await call('update_install') } catch (e) {
     console.error(e)
     openDialog(h('h2', 'Aktualizace se nepovedla'),
-      h('p', e === 'PRESUNOUT' ? 'Přetáhněte prosím Šuplík do složky Aplikace, otevřete ho odtamtud a zkuste to znovu.' : 'Nic se nerozbilo, dál vám běží dosavadní verze. Zkuste to později, nebo si novou stáhněte sami.'),
+      h('p', e === 'MOVE_APP' ? 'Přetáhněte prosím Šuplík do složky Aplikace, otevřete ho odtamtud a zkuste to znovu.' : 'Nic se nerozbilo, dál vám běží dosavadní verze. Zkuste to později, nebo si novou stáhněte sami.'),
       foot(h('button.second', { onclick: guard(() => call('download_page')) }, 'Stáhnout ručně'), h('button.primary', { onclick: closeDialog }, 'Rozumím')))
   } finally { clearInterval(timer); installing = false }
 }
-// Na pozadí potichu: bez internetu se nic neděje, zkusí se to za hodinu.
+// Quietly in the background: without internet nothing happens, it retries in an hour.
 async function autoUpdate() {
   if (!update.due()) return
-  try { await update.check(call); drawSide() } catch (e) { console.info('Novou verzi se nepodařilo zjistit:', e) }
+  try { await update.check(call); drawSide() } catch (e) { console.info('Update check failed:', e) }
 }
 async function checkNow(e) {
   const b = e.currentTarget
@@ -128,7 +128,7 @@ async function checkNow(e) {
   } catch { b.disabled = false; b.textContent = 'Nepovedlo se, zkusit znovu' }
 }
 
-// ---------- nadpis ----------
+// ---------- heading ----------
 const allIds = () => items.map(r => r[0])
 function drawHeading() {
   const o = state.overview, kids = []
@@ -156,8 +156,8 @@ function drawHeading() {
   else e.replaceChildren(logo, h('h3', 'Šuplík je zatím prázdný'), h('p', 'Vyberte, kde mám fotky hledat. Najdou se samy a budou se samy doplňovat.'), h('button.primary', { onclick: settings }, icon('folder'), 'Vybrat, kde hledat'))
 }
 
-// ---------- mřížka (kreslí se jen to, co je vidět) ----------
-const GAP = 12, HEAD = 56, PAD = 18 + 74 // vlevo okraj, vpravo místo pro časovou osu
+// ---------- grid (only what is visible gets drawn) ----------
+const GAP = 12, HEAD = 56, PAD = 18 + 74 // left margin, and room for the timeline on the right
 function layout() {
   const width = $('scroller').clientWidth - PAD, want = Number($('size').value)
   cols = Math.max(1, Math.floor((width + GAP) / (want + GAP)))
@@ -203,7 +203,7 @@ function draw() {
   }
   for (const [k, e] of tiles) if (!keep.has(k)) { e.querySelector('img')?.removeAttribute('src'); e.remove(); tiles.delete(k) }
   moveRail()
-  // Při rychlém skoku v čase se nenačítá všechno, co jen problikne kolem.
+  // When jumping fast through time, do not load everything that merely flashes by.
   clearTimeout(loading)
   if (need.length) loading = setTimeout(() => { need.forEach(id => waiting.add(id)); load(need) }, scrubbing ? 90 : 0)
 }
@@ -242,10 +242,10 @@ function fill(t, d) {
   t.lastChild.replaceChildren(...names.slice(0, 2).map(n => h('span.mini', n)), ...(names.length > 2 ? [h('span.mini', '+' + (names.length - 2))] : []))
 }
 
-// ---------- výběr ----------
+// ---------- selection ----------
 let base = new Set()
 function pick(i, range) {
-  // Se Shiftem platí úsek od poslední označené fotky; další kliknutí ho natáhne nebo zkrátí.
+  // With Shift the range starts at the last marked photo; the next click stretches or shrinks it.
   if (range && anchor >= 0) {
     selected.clear(); base.forEach(id => selected.add(id))
     for (let j = Math.min(i, anchor); j <= Math.max(i, anchor); j++) selected.add(items[j][0])
@@ -268,7 +268,7 @@ function drawSelection() {
   selPanel.update()
 }
 
-// ---------- přidávání štítků (stejné pro výběr i velkou fotku) ----------
+// ---------- adding tags (same for a selection and a large photo) ----------
 function tagged(r) {
   if (r.n) toast(`Štítek „${r.name}“ přidán${r.n > 1 ? ` (${photosN(r.n)})` : ''}.`, undo)
   else if (r.name) toast(`Štítek „${r.name}“ už tu je.`)
@@ -319,7 +319,7 @@ function tagPanel(ids, onAdd = () => {}) {
   return panel
 }
 
-// ---------- velká fotka ----------
+// ---------- large photo ----------
 let viewer = null
 function transition(from, change) {
   if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return change()
@@ -392,7 +392,7 @@ function reveal(i) {
   draw()
 }
 
-// ---------- okna ----------
+// ---------- dialogs ----------
 const foot = (...b) => h('div.foot', b)
 async function askTrash(ids) {
   const n = ids.length
@@ -424,7 +424,7 @@ async function trash(cmd, ids) {
     foot(h('button.second', { onclick: closeDialog, autofocus: true }, 'Nechat'), h('button.primary.red', { onclick: guard(() => trash('delete_forever', left)) }, 'Smazat natrvalo')))
 }
 
-// ---------- časová osa ----------
+// ---------- timeline ----------
 let marks = [], yearMarks = [], span = 1
 const maxScroll = () => Math.max(1, $('scroller').scrollHeight - $('scroller').clientHeight)
 function drawRail() {
@@ -465,7 +465,7 @@ function railPoint(e) { return Math.max(0, Math.min(1, (e.clientY - $('rail').ge
 {
   const rail = $('rail')
   let from = 0
-  // Kliknutí na popisek roku míří přesně na ten rok, jinde na nejbližší měsíc.
+  // A click on a year label aims at exactly that year, elsewhere at the nearest month.
   const target = e => {
     const at = e.clientY - rail.getBoundingClientRect().top
     return yearMarks.find(y => Math.abs(y.at - at) < 11)?.mark ?? markAt(railPoint(e))
@@ -543,12 +543,12 @@ function help() {
     h('p', h('small', `Názvy míst: GeoNames.org, licence CC BY 4.0.`), ' ', h('button.more', { onclick: licences }, 'Licence')),
     foot(h('button.second', { onclick: closeDialog }, 'Zavřít')))
 }
-const licences = guard(async () => { openDialog(h('h2', 'Licence'), h('pre', await (await fetch('licence.txt')).text()), foot(h('button.primary', { onclick: help }, 'Zpět'))); $('dialog').scrollTop = 0 })
+const licences = guard(async () => { openDialog(h('h2', 'Licence'), h('pre', await (await fetch('licenses.txt')).text()), foot(h('button.primary', { onclick: help }, 'Zpět'))); $('dialog').scrollTop = 0 })
 function guide(replay) {
   startGuide(async tour => { await setFilter({}); if (tour) requestAnimationFrame(() => startTour()) }, replay)
 }
 
-// ---------- ovládání ----------
+// ---------- controls ----------
 $('open-settings').onclick = settings
 $('open-help').onclick = help
 $('dialog').onclick = e => { if (e.target === $('dialog') && !installing) closeDialog() }
