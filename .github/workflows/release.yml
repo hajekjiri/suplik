@@ -138,6 +138,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb imagemagick dbus-x11 fuse3 libgl1 libegl1 libgles2 fonts-dejavu-core
       - name: Update the old version to the new one
+        timeout-minutes: 12
         run: |
           python3 -m venv venv && . venv/$([ "$RUNNER_OS" = Windows ] && echo Scripts || echo bin)/activate && pip install -q pillow==12.0.0
           case "$RUNNER_OS" in

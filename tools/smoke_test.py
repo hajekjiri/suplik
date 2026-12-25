@@ -49,8 +49,15 @@ def thumbs():
 
 exe = program / 'Contents/MacOS/suplik' if system == 'mac' else program
 if system != 'windows': exe.chmod(0o755)
-r = subprocess.run([str(exe), '--update', version], stderr=subprocess.PIPE, timeout=600)
-if r.returncode: sys.exit('Update failed: ' + r.stderr.decode('utf-8', 'replace'))
+# Errors go to a file, not a pipe: on Windows the reopened program inherits the pipe and reading it would never end.
+with open('update.log', 'w+b') as log:
+    old = subprocess.Popen([str(exe), '--update', version], stderr=log)
+    try: code = old.wait(300)
+    except subprocess.TimeoutExpired:
+        picture('failure')
+        sys.exit('The update did not finish in 5 minutes.')
+    log.seek(0)
+    if code: sys.exit('Update failed: ' + log.read().decode('utf-8', 'replace'))
 if system == 'mac':
     assert plistlib.loads((program / 'Contents/Info.plist').read_bytes())['CFBundleShortVersionString'] == version, 'The program was not swapped.'
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(program)], check=True)
