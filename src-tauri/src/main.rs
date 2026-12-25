@@ -65,6 +65,11 @@ fn main() {
             });
         })
         .setup(|app| {
+            // On a small screen the default window would reach under the taskbar.
+            if let Some(w) = app.get_webview_window("main") && let Ok(Some(m)) = w.current_monitor() {
+                let (area, size) = (m.work_area().size, w.outer_size()?);
+                if size.width > area.width || size.height > area.height { w.maximize()?; }
+            }
             let data = match std::env::var_os("SUPLIK_DATA") { Some(d) => d.into(), None => app.path().app_local_data_dir()? };
             let home = app.path().home_dir()?.to_string_lossy().to_string();
             let lib = suplik::open(&data, &home)?;

@@ -14,6 +14,10 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 
 - Nové verze se hledají a stahují z GitHubu.
 
+### Fixed
+
+- Na malé obrazovce okno přesahovalo pod hlavní panel. Teď se otevře přes celou plochu.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
