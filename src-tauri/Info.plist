@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSDesktopFolderUsageDescription</key><string>Šuplík tu hledá fotky, aby je mohl ukázat. Nic nemění, nemaže ani neposílá.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Šuplík tu hledá fotky, aby je mohl ukázat. Nic nemění, nemaže ani neposílá.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Šuplík tu hledá fotky, aby je mohl ukázat. Nic nemění, nemaže ani neposílá.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Šuplík tu hledá fotky, aby je mohl ukázat. Nic nemění, nemaže ani neposílá.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>Šuplík tu hledá fotky, aby je mohl ukázat. Nic nemění, nemaže ani neposílá.</string>
+  <key>NSFileProviderDomainUsageDescription</key><string>Šuplík tu hledá fotky, aby je mohl ukázat. Nic nemění, nemaže ani neposílá.</string>
+</dict></plist>

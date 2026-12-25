@@ -1,0 +1,110 @@
+//! Pravidla: co je fotka, které složky se přeskakují a jaký štítek navrhnout podle složky.
+//! Cesty se zpracovávají jako text a systém se předává zvenku, takže jde windowsové chování testovat i na Macu.
+use std::collections::HashSet;
+use std::sync::LazyLock;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Os { Windows, Mac, Linux }
+
+pub const fn this_os() -> Os {
+    if cfg!(windows) { Os::Windows } else if cfg!(target_os = "macos") { Os::Mac } else { Os::Linux }
+}
+
+const WEB: &[&str] = &["jpg", "jpeg", "jfif", "png", "gif", "webp", "avif", "bmp"];
+const NATIVE: &[&str] = &["heic", "heif", "tif", "tiff", "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2"];
+const SKIP_ANYWHERE: &[&str] = &["node_modules", "__pycache__", "$recycle.bin", "system volume information", "appdata", "backups.backupdb"];
+const SKIP_WIN_ROOT: &[&str] = &["windows", "windows.old", "program files", "program files (x86)", "programdata", "recovery", "perflogs", "msocache", "$windows.~bt", "$windows.~ws", "$winreagent"];
+const SKIP_PACKAGE: &[&str] = &[".app", ".photoslibrary", ".bundle", ".framework", ".lrdata", ".xcassets"];
+
+/// Složky, jejichž název o obsahu nic neříká; místo nich se zkusí nadřazená.
+static GENERIC: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    "dcim|camera|camera roll|fotoaparat|pictures|photos|images|image|img|obrazky|fotky|fotografie|desktop|plocha|documents|dokumenty|downloads|stazene|stazene soubory|onedrive|dropbox|export|jpg|jpeg|raw|public|shared|mobile|new folder|nova slozka|untitled folder|temp|tmp"
+        .split('|').collect()
+});
+
+/// Text bez diakritiky a malými písmeny, aby „jizni“ našlo „Jižní“.
+pub fn fold(s: &str) -> String {
+    s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase().trim().to_string()
+}
+pub fn nfc(s: &str) -> String { s.nfc().collect() }
+
+#[derive(Clone)]
+pub struct Rules { pub os: Os, pub home: String }
+
+impl Rules {
+    pub fn new(os: Os, home: &str) -> Self { Self { os, home: home.into() } }
+    pub fn sep(&self) -> char { if self.os == Os::Windows { '\\' } else { '/' } }
+
+    /// Klíč pro porovnávání cest: sjednocuje zápis diakritiky a na Windows a Macu i velikost písmen.
+    pub fn key(&self, p: &str) -> String {
+        if p.is_ascii() { return if self.os == Os::Linux { p.into() } else { p.to_ascii_lowercase() } }
+        let n = nfc(p);
+        if self.os == Os::Linux { n } else { n.to_lowercase() }
+    }
+    pub fn under(&self, root: &str, p: &str) -> bool { self.under_key(&self.key(root), &self.key(p)) }
+    pub fn under_key(&self, root: &str, p: &str) -> bool {
+        p.strip_prefix(root).is_some_and(|rest| rest.is_empty() || root.ends_with(self.sep()) || rest.starts_with(self.sep()))
+    }
+    pub fn name<'a>(&self, p: &'a str) -> &'a str { p.rsplit(self.sep()).next().unwrap_or(p) }
+    pub fn parent<'a>(&self, p: &'a str) -> Option<&'a str> {
+        let i = p.trim_end_matches(self.sep()).rfind(self.sep())?;
+        let root_len = if self.os == Os::Windows { 3 } else { 1 };
+        if p.len() <= root_len { return None }
+        Some(if i < root_len { &p[..root_len.min(p.len())] } else { &p[..i] })
+    }
+    fn ext(&self, p: &str) -> String {
+        self.name(p).rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+    }
+    pub fn is_photo(&self, p: &str) -> bool {
+        let e = self.ext(p);
+        !self.name(p).starts_with('.') && (WEB.contains(&&*e) || NATIVE.contains(&&*e))
+    }
+    /// Umí soubor zobrazit přímo okno aplikace, nebo se musí nejdřív převést?
+    pub fn web_displayable(&self, p: &str) -> bool { WEB.contains(&&*self.ext(p)) }
+
+    pub fn skip_dir(&self, dir: &str) -> bool {
+        let name = self.name(dir).to_lowercase();
+        if name.starts_with('.') || SKIP_ANYWHERE.contains(&&*name) || SKIP_PACKAGE.iter().any(|s| name.ends_with(s)) { return true }
+        match self.os {
+            Os::Windows => SKIP_WIN_ROOT.contains(&&*name) && self.parent(dir).is_some_and(|p| p.len() <= 3),
+            Os::Mac => name == "library" && self.parent(dir).is_some_and(|p| self.key(p) == self.key(&self.home)),
+            Os::Linux => false,
+        }
+    }
+    /// Leží cesta v některém kořeni a nevede přes přeskočenou nebo skrytou složku?
+    pub fn included(&self, p: &str, roots: &[String], excluded: &[String], is_dir: bool) -> bool {
+        if excluded.iter().any(|e| self.under(e, p)) { return false }
+        roots.iter().any(|root| {
+            if !self.under(root, p) { return false }
+            let root = self.key(root);
+            let mut dir = if is_dir { Some(p) } else { self.parent(p) };
+            while let Some(d) = dir {
+                if self.key(d) == root { return true }
+                if self.skip_dir(d) { return false }
+                dir = self.parent(d);
+            }
+            false
+        })
+    }
+    fn generic(&self, name: &str) -> bool {
+        let f = fold(name);
+        let camera = f.len() >= 6 && f.is_ascii() && f[..3].bytes().all(|b| b.is_ascii_digit())
+            && f[3..].trim_end_matches(|c: char| c.is_ascii_digit()).len() <= 5
+            && f[3..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        GENERIC.contains(&*f) || camera || f.chars().all(|c| c.is_ascii_digit() || " ._-".contains(c))
+    }
+    pub fn suggest(&self, file: &str) -> String {
+        let home = self.key(&self.home);
+        let mut dir = self.parent(file);
+        while let Some(d) = dir {
+            let Some(up) = self.parent(d) else { break };
+            let top = self.key(up);
+            if self.key(d) == home || top == "/users" || top == "/volumes" || (top.len() == 8 && top.ends_with(":\\users")) { break }
+            let name = self.name(d);
+            if !self.generic(name) { return nfc(name).trim().to_string() }
+            dir = Some(up);
+        }
+        String::new()
+    }
+}

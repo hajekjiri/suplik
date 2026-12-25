@@ -1,0 +1,273 @@
+//! Udržuje cache v souladu s diskem: rychlý rozdílový průchod + živé sledování změn.
+use crate::db::{Db, Known, Rec, is_gone};
+use crate::{disks, meta, rules::Rules};
+use notify::{RecursiveMode, Watcher};
+use rayon::prelude::*;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::fs::Metadata;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+#[derive(Clone, Default, Serialize)]
+pub struct Progress { pub scanning: bool, pub found: usize, pub folder: String, pub unreadable: usize, pub finished: bool }
+
+pub struct Library {
+    db: Mutex<Db>,
+    ui: Mutex<Db>,
+    files: Mutex<Db>,
+    pub rules: Rules,
+    progress: Mutex<Progress>,
+    rev: AtomicU64,
+    roots: Mutex<Vec<String>>,
+    wake: Mutex<Option<mpsc::Sender<()>>>,
+    closed: AtomicBool,
+}
+/// Kořeny, skryté složky, co už je v cache a nejmenší velikost.
+type Context<'s> = (&'s [String], &'s [String], &'s HashMap<String, Known>, i64);
+/// Změřeno na 20 000 fotkách: 4 vlákna 0,28 s, 8 vláken 0,6 s, 14 vláken přes 1 s. Víc vláken si na disku překáží.
+const DISK_THREADS: usize = 4;
+pub fn threads() -> usize { std::thread::available_parallelism().map_or(4, |n| n.get()) }
+enum Found { Same(i64), New(Rec) }
+
+impl Library {
+    pub fn new(db: Db, ui: Db, files: Db, rules: Rules) -> Arc<Self> {
+        Arc::new(Self { db: Mutex::new(db), ui: Mutex::new(ui), files: Mutex::new(files), rules, progress: Default::default(), rev: AtomicU64::new(1), roots: Default::default(), wake: Default::default(), closed: AtomicBool::new(false) })
+    }
+    pub fn db(&self) -> MutexGuard<'_, Db> { self.db.lock().unwrap_or_else(|e| e.into_inner()) }
+    /// Čtení pro okno a pro náhledy má vlastní spojení, aby nečekalo na zápis ani jedno na druhé.
+    pub fn ui(&self) -> MutexGuard<'_, Db> { self.ui.lock().unwrap_or_else(|e| e.into_inner()) }
+    pub fn files(&self) -> MutexGuard<'_, Db> { self.files.lock().unwrap_or_else(|e| e.into_inner()) }
+    pub fn rev(&self) -> u64 { self.rev.load(Relaxed) }
+    pub fn touch(&self) { self.rev.fetch_add(1, Relaxed); }
+    pub fn progress(&self) -> Progress { self.progress.lock().unwrap().clone() }
+    pub fn close(&self) { self.closed.store(true, Relaxed); self.rescan() }
+    fn is_closed(&self) -> bool { self.closed.load(Relaxed) }
+
+    pub fn configured(&self) -> bool { self.whole() || !self.folders().is_empty() }
+    pub fn whole(&self) -> bool { self.db().get("whole").unwrap_or(false) }
+    pub fn folders(&self) -> Vec<String> { self.db().get("folders").unwrap_or_default() }
+    pub fn excluded(&self) -> Vec<String> { self.db().get("excluded").unwrap_or_default() }
+    pub fn min_size(&self) -> i64 { self.db().get("min_size").unwrap_or(20_000) }
+
+    fn wanted_roots(&self) -> Vec<String> {
+        let mut all = if self.whole() { disks::whole_computer(&self.rules.home) } else { vec![] };
+        all.extend(self.folders());
+        all.retain(|r| Path::new(r).is_dir());
+        let ex = self.excluded();
+        let mut out: Vec<String> = vec![];
+        for (i, r) in all.iter().enumerate() {
+            let covered = all.iter().enumerate().any(|(j, o)| i != j && (self.rules.key(o) != self.rules.key(r) || j < i) && self.rules.included(r, std::slice::from_ref(o), &ex, true));
+            if !covered { out.push(r.clone()) }
+        }
+        out.sort();
+        out
+    }
+    /// Vyžádá průchod disku; běží na pozadí.
+    pub fn rescan(&self) {
+        if let Some(w) = &*self.wake.lock().unwrap() { let _ = w.send(()); }
+    }
+    pub fn start(self: &Arc<Self>) {
+        let (wake_tx, wake_rx) = mpsc::channel();
+        *self.wake.lock().unwrap() = Some(wake_tx);
+        let (ev_tx, ev_rx) = mpsc::channel::<Option<String>>();
+        let lib = self.clone();
+        std::thread::spawn(move || lib.events_loop(ev_rx));
+        let lib = self.clone();
+        std::thread::spawn(move || lib.scan_loop(wake_rx, ev_tx));
+    }
+    fn scan_loop(self: Arc<Self>, wake: mpsc::Receiver<()>, events: mpsc::Sender<Option<String>>) {
+        let lib = self.clone();
+        let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
+            let Ok(e) = e else { let _ = events.send(None); return };
+            if e.kind.is_access() { return }
+            // Systém při náporu může události zahodit; pak se to dožene celým průchodem.
+            if e.need_rescan() { let _ = events.send(None); }
+            for p in e.paths { if let Some(p) = p.to_str() { let _ = events.send(Some(p.to_string())); } }
+        }).ok();
+        let mut watched: HashSet<String> = HashSet::new();
+        let mut last = Instant::now();
+        let mut first = true;
+        loop {
+            // Každých 10 s se zkontroluje, jestli nepřibyl nebo nezmizel disk; jednou za 30 minut pro jistotu vše.
+            let asked = !first && wake.recv_timeout(Duration::from_secs(10)).is_ok();
+            if lib.is_closed() { return }
+            while wake.try_recv().is_ok() {}
+            let roots = lib.wanted_roots();
+            let changed = *lib.roots.lock().unwrap() != roots;
+            if !(first || asked || changed || last.elapsed() > Duration::from_secs(1800)) { continue }
+            *lib.roots.lock().unwrap() = roots.clone();
+            if let Some(w) = &mut watcher {
+                let now: HashSet<String> = roots.iter().cloned().collect();
+                for r in watched.difference(&now) { let _ = w.unwatch(Path::new(r)); }
+                watched.retain(|r| now.contains(r));
+                for r in &roots { if !watched.contains(r) && w.watch(Path::new(r), RecursiveMode::Recursive).is_ok() { watched.insert(r.clone()); } }
+            }
+            if first && !lib.configured() { first = false; continue }
+            first = false;
+            if let Err(e) = lib.scan() { eprintln!("Průchod disku selhal: {e}") }
+            last = Instant::now();
+        }
+    }
+    fn events_loop(self: Arc<Self>, rx: mpsc::Receiver<Option<String>>) {
+        while let Ok(first) = rx.recv() {
+            if self.is_closed() { return }
+            std::thread::sleep(Duration::from_millis(350)); // víc změn najednou vyřídit společně
+            let mut paths = HashSet::new();
+            let mut all = false;
+            for e in std::iter::once(first).chain(rx.try_iter()) {
+                match e { Some(p) => { paths.insert(p); } None => all = true }
+            }
+            let (roots, ex) = (self.roots.lock().unwrap().clone(), self.excluded());
+            paths.retain(|p| self.rules.included(p, &roots, &ex, false));
+            if all || paths.len() > 5000 { self.rescan(); continue }
+            if !paths.is_empty() && let Err(e) = self.handle(paths, &roots, &ex) { eprintln!("Změna na disku se nezpracovala: {e}") }
+        }
+    }
+    fn handle(&self, paths: HashSet<String>, roots: &[String], ex: &[String]) -> rusqlite::Result<()> {
+        let min = self.min_size();
+        let (mut found, mut lost, mut dirs) = (vec![], vec![], vec![]);
+        for p in paths {
+            match std::fs::symlink_metadata(&p) {
+                Ok(m) if m.is_dir() => if self.rules.included(&p, roots, ex, true) { dirs.push(p) },
+                Ok(m) if m.is_file() && self.rules.is_photo(&p) => if m.len() as i64 >= min { found.push((p, m)) } else { lost.push(p) },
+                Err(e) if is_gone(&e) => lost.push(p),
+                _ => {}
+            }
+        }
+        let mut recs: Vec<Rec> = found.into_par_iter().map(|(p, m)| record(p, &m)).collect();
+        let known = if dirs.is_empty() { HashMap::new() } else { self.db().known()? };
+        if !dirs.is_empty() {
+            let (tx, rx) = mpsc::channel();
+            self.walk(dirs, roots, ex, &known, tx);
+            recs.extend(rx.into_iter().filter_map(|f| if let Found::New(r) = f { Some(r) } else { None }));
+        }
+        // Nejdřív nové cesty, až pak zmizelé: přesun tak zachová štítky.
+        for chunk in recs.chunks(300) { self.db().apply(chunk)?; }
+        let mut changed = !recs.is_empty();
+        if !lost.is_empty() {
+            let lost: HashSet<String> = lost.iter().map(|p| self.rules.key(p)).collect();
+            let folders: Vec<&String> = lost.iter().filter(|p| !self.rules.is_photo(p)).collect();
+            let mut rows = self.db().present()?;
+            rows.retain(|(_, p)| { let k = self.rules.key(p); lost.contains(&k) || folders.iter().any(|d| self.rules.under_key(d, &k)) });
+            changed |= self.drop_gone(rows, roots, ex, min)?;
+        }
+        if changed { self.touch() }
+        Ok(())
+    }
+    /// Než se fotka označí za zmizelou, ověří se to přímo na disku. Štítky zůstávají v databázi.
+    fn drop_gone(&self, rows: Vec<(i64, String)>, roots: &[String], ex: &[String], min: i64) -> rusqlite::Result<bool> {
+        let ids: Vec<i64> = rows.into_par_iter().filter(|(_, p)| {
+            !self.rules.included(p, roots, ex, false) || match std::fs::symlink_metadata(p) {
+                Ok(m) => (m.len() as i64) < min,
+                Err(e) => is_gone(&e), // „přístup odepřen“ není zmizení
+            }
+        }).map(|r| r.0).collect();
+        self.db().mark_missing(&ids)?;
+        Ok(!ids.is_empty())
+    }
+    fn walk(&self, start: Vec<String>, roots: &[String], ex: &[String], known: &HashMap<String, Known>, out: mpsc::Sender<Found>) {
+        let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(threads().min(DISK_THREADS)).build() else { return };
+        let min = self.min_size();
+        pool.scope(|s| for d in start {
+            let out = out.clone();
+            s.spawn(move |s| self.walk_dir(s, d, (roots, ex, known, min), out));
+        });
+    }
+    fn walk_dir<'s>(&'s self, s: &rayon::Scope<'s>, dir: String, c: Context<'s>, out: mpsc::Sender<Found>) {
+        if self.is_closed() { return }
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) => { if !is_gone(&e) { self.progress.lock().unwrap().unreadable += 1 } return }
+        };
+        // Položky po dávkách, aby i jedna složka s tisíci fotek zaměstnala všechna vlákna.
+        let mut entries = entries.flatten().peekable();
+        while entries.peek().is_some() {
+            let chunk: Vec<_> = entries.by_ref().take(64).collect();
+            let out = out.clone();
+            s.spawn(move |s| for e in chunk { self.walk_entry(s, e, c, &out) });
+        }
+        self.progress.lock().unwrap().folder = dir;
+    }
+    fn walk_entry<'s>(&'s self, s: &rayon::Scope<'s>, e: std::fs::DirEntry, c: Context<'s>, out: &mpsc::Sender<Found>) {
+        let (roots, ex, known, min) = c;
+        let (Ok(t), Ok(p)) = (e.file_type(), e.path().into_os_string().into_string()) else { return };
+        if t.is_dir() {
+            if self.rules.skip_dir(&p) && !roots.contains(&p) || ex.iter().any(|x| self.rules.under(x, &p)) { return }
+            let out = out.clone();
+            s.spawn(move |s| self.walk_dir(s, p, c, out));
+        } else if t.is_file() && self.rules.is_photo(&p) {
+            let Ok(m) = e.metadata() else { return };
+            if (m.len() as i64) < min { return }
+            let _ = out.send(match known.get(&self.rules.key(&p)) {
+                Some(k) if !k.missing && k.path == p && k.size == m.len() as i64 && k.mtime == mtime(&m) && k.offline == offline(&m) => Found::Same(k.id),
+                _ => Found::New(record(p, &m)),
+            });
+        }
+    }
+    /// Projde všechny kořeny. Nezměněné fotky se nečtou, jen se porovná velikost a čas.
+    pub fn scan(&self) -> rusqlite::Result<()> {
+        let roots = self.wanted_roots();
+        *self.roots.lock().unwrap() = roots.clone();
+        let ex = self.excluded();
+        *self.progress.lock().unwrap() = Progress { scanning: true, ..Default::default() };
+        let known = self.db().known()?;
+        let (tx, rx) = mpsc::channel();
+        let result = std::thread::scope(|s| {
+            s.spawn(|| self.walk(roots.clone(), &roots, &ex, &known, tx));
+            let (mut seen, mut batch, mut last) = (HashSet::new(), vec![], Instant::now());
+            loop {
+                let msg = rx.recv_timeout(Duration::from_millis(200));
+                let end = matches!(msg, Err(mpsc::RecvTimeoutError::Disconnected));
+                match msg {
+                    Ok(Found::Same(id)) => { seen.insert(id); self.progress.lock().unwrap().found += 1 }
+                    Ok(Found::New(r)) => { batch.push(r); self.progress.lock().unwrap().found += 1 }
+                    _ => {}
+                }
+                if !batch.is_empty() && (end || batch.len() >= 300 || last.elapsed() > Duration::from_millis(400)) {
+                    seen.extend(self.db().apply(&batch)?);
+                    batch.clear();
+                    last = Instant::now();
+                    self.touch();
+                }
+                if end { return Ok(seen) }
+            }
+        });
+        let done = result.and_then(|seen: HashSet<i64>| {
+            if self.is_closed() { return Ok(()) }
+            let mut rows = self.db().present()?;
+            rows.retain(|r| !seen.contains(&r.0));
+            self.drop_gone(rows, &roots, &ex, self.min_size())?;
+            Ok(())
+        });
+        let mut p = self.progress.lock().unwrap();
+        (p.scanning, p.finished) = (false, true);
+        drop(p);
+        self.touch();
+        done
+    }
+}
+fn mtime(m: &Metadata) -> i64 {
+    m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as i64)
+}
+/// Soubor jen v cloudu (OneDrive, iCloud). Nesmí se číst, jinak by se začal stahovat.
+#[cfg(windows)]
+fn offline(m: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    m.file_attributes() & (0x1000 | 0x40000 | 0x400000) != 0
+}
+#[cfg(target_os = "macos")]
+fn offline(m: &Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    m.st_flags() & 0x4000_0000 != 0
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+fn offline(_: &Metadata) -> bool { false }
+
+fn record(path: String, m: &Metadata) -> Rec {
+    let offline = offline(m);
+    let meta = (!offline).then(|| meta::read(Path::new(&path)));
+    Rec { size: m.len() as i64, mtime: mtime(m), offline, meta, path }
+}

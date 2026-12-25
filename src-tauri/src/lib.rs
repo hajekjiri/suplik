@@ -1,0 +1,33 @@
+pub mod api;
+pub mod db;
+pub mod disks;
+pub mod library;
+pub mod meta;
+pub mod places;
+pub mod raw;
+pub mod rules;
+pub mod thumbs;
+#[cfg(all(windows, target_env = "gnu"))]
+pub mod webview_loader;
+
+use std::path::Path;
+use std::sync::Arc;
+
+pub fn open(data: &Path, home: &str) -> Result<Arc<library::Library>, Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(data)?;
+    let rules = rules::Rules::new(rules::this_os(), home);
+    let file = data.join("suplik.db");
+    let db = db::Db::open(&file, rules.clone())?;
+    backup(&db, &data.join("zalohy"));
+    Ok(library::Library::new(db, db::Db::reader(&file, rules.clone())?, db::Db::reader(&file, rules.clone())?, rules))
+}
+/// Štítky jsou jediné, co nejde znovu načíst z disku, proto denní záloha; drží se posledních pět.
+fn backup(db: &db::Db, dir: &Path) {
+    let day = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400);
+    let file = dir.join(format!("suplik-{day}.db"));
+    if file.exists() || std::fs::create_dir_all(dir).is_err() { return }
+    if let Err(e) = db.backup(&file) { eprintln!("Záloha se nepovedla: {e}"); let _ = std::fs::remove_file(&file); return }
+    let mut old: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    old.sort();
+    for f in old.iter().rev().skip(5) { let _ = std::fs::remove_file(f); }
+}

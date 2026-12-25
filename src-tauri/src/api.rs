@@ -1,0 +1,69 @@
+//! Jediné místo, kudy okno mluví s jádrem. Používá ho aplikace i vývojový server.
+use crate::db::Filter;
+use crate::library::Library;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Args { ids: Vec<i64>, id: i64, name: String, key: String, path: String, filter: Filter, n: i64 }
+
+pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
+    let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+    let err = |e: rusqlite::Error| e.to_string();
+    macro_rules! read { ($e:expr) => { serde_json::to_value($e.map_err(err)?).map_err(|e| e.to_string()) } }
+    macro_rules! write { ($e:expr) => {{ let r = read!($e); lib.touch(); r }} }
+    match cmd {
+        "poll" => Ok(json!({ "rev": lib.rev(), "progress": lib.progress() })),
+        "state" => {
+            let overview = lib.ui().overview().map_err(err)?;
+            Ok(json!({
+                "overview": overview, "configured": lib.configured(), "whole": lib.whole(), "folders": lib.folders(), "excluded": lib.excluded(),
+                "min_size": lib.min_size(), "onboarded": lib.ui().get::<bool>("onboarded").unwrap_or(false), "mac": cfg!(target_os = "macos"),
+            }))
+        }
+        "list" => read!(lib.ui().list(&a.filter)),
+        "details" => read!(lib.ui().details(&a.ids[..a.ids.len().min(500)])),
+        "summary" => read!(lib.ui().summary(&a.ids)),
+        "add_tag" => write!(lib.db().add_tag(&a.ids, &a.name)),
+        "remove_tag" => write!(lib.db().remove_tag(&a.ids, a.id)),
+        "accept" => write!(lib.db().accept(&a.ids, &a.key)),
+        "dismiss" => write!(lib.db().dismiss(&a.ids, &a.key)),
+        "undo" => write!(lib.db().undo()),
+        "rename_tag" => write!(lib.db().rename_tag(a.id, &a.name)),
+        "delete_tag" => write!(lib.db().delete_tag(a.id)),
+        "onboarded" => write!(lib.db().set("onboarded", &true)),
+        "whole" => { let on = a.n != 0; settings(lib, |l| l.db().set("whole", &on)) }
+        "add_folder" => {
+            // macOS hlásí změny pod skutečnou cestou, ne pod odkazem
+            let p = if cfg!(windows) { a.path } else { std::fs::canonicalize(&a.path).ok().and_then(|p| p.into_os_string().into_string().ok()).unwrap_or(a.path) };
+            edit(lib, "folders", |l| if !p.is_empty() && !l.contains(&p) { l.push(p.clone()) })?;
+            edit(lib, "excluded", |l| l.retain(|e| !lib.rules.under(e, &p)))
+        }
+        "remove_folder" => edit(lib, "folders", |l| l.retain(|p| *p != a.path)),
+        "hide_folder" => {
+            let file = lib.db().file(a.id).ok_or("Fotka už tu není.")?;
+            let Some(dir) = lib.rules.parent(&file.path).map(str::to_string) else { return Ok(Value::Null) };
+            edit(lib, "excluded", |l| if !l.contains(&dir) { l.push(dir.clone()) })?;
+            Ok(json!(dir))
+        }
+        "unhide_folder" => edit(lib, "excluded", |l| l.retain(|p| *p != a.path)),
+        "min_size" => settings(lib, |l| l.db().set("min_size", &a.n.max(0))),
+        "rescan" => { lib.rescan(); Ok(Value::Null) }
+        _ => Err(format!("Neznámý příkaz {cmd}")),
+    }
+}
+fn settings(lib: &Library, f: impl FnOnce(&Library) -> rusqlite::Result<()>) -> Result<Value, String> {
+    f(lib).map_err(|e| e.to_string())?;
+    lib.touch();
+    lib.rescan();
+    Ok(Value::Null)
+}
+fn edit(lib: &Library, key: &str, f: impl FnOnce(&mut Vec<String>)) -> Result<Value, String> {
+    settings(lib, |l| {
+        let db = l.db();
+        let mut list: Vec<String> = db.get(key).unwrap_or_default();
+        f(&mut list);
+        db.set(key, &list)
+    })
+}

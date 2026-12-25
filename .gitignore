@@ -1,0 +1,6 @@
+target/
+dist/
+.DS_Store
+src-tauri/gen/
+src-tauri/target-win/
+.claude/

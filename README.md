@@ -1,0 +1,80 @@
+<p align="center"><img src="ui/logo.svg" width="120" alt=""></p>
+<h1 align="center">Šuplík</h1>
+<p align="center">Všechny vaše fotky v jednom šuplíku.<br>Prohlížeč, který fotky v počítači sám najde a pomůže vám si je popsat štítky.</p>
+<p align="center"><a href="https://suplik.jirihajek.eu"><b>Stáhnout Šuplík</b></a></p>
+
+![Okno Šuplíku se štítky vlevo a fotkami podle měsíců vpravo](docs/aplikace.jpg)
+
+## Co umí
+
+- **Najde fotky sám.** Projde celý počítač i připojené disky, nebo jen složky, které vyberete. Nové, přesunuté a smazané fotky pozná hned.
+- **Navrhuje štítky** podle složky, místa a měsíce focení. Místo pozná bez internetu a pojmenuje ho česky.
+- **Na fotky nesahá.** Nepřesouvá je, nemaže, neupravuje a nikam neposílá. Štítky si ukládá zvlášť a každý den je zálohuje.
+- **Zobrazí i fotky z iPhonu (HEIC) a RAW** bez doplňků do systému.
+- **Je rychlý.** 20 000 fotek projde poprvé za 0,3 s a příště za 0,04 s (měřeno na MacBooku s malými JPEG).
+
+| Štítky u fotky | Průvodce prvním spuštěním |
+| --- | --- |
+| ![Fotka Notre-Dame s návrhy štítků Výlet do Paříže, Paříž a Září 2026](docs/fotka.jpg) | ![Průvodce ukazuje nálepku se štítkem na fotce](docs/pruvodce.jpg) |
+
+Klávesy `1` až `9` přidají naposledy použitý štítek, šipky přecházejí mezi fotkami. Takhle jde velká složka popsat za pár minut.
+
+## Spuštění
+
+Šuplík není podepsaný placeným certifikátem, takže vás počítač při prvním spuštění bude varovat.
+
+- **Windows 10 a 11:** otevřete `Suplik.exe`, klikněte na *Další informace* a *Přesto spustit*. Nic se neinstaluje.
+- **macOS 13 a novější, Apple i Intel:** rozbalte `Suplik-Mac.zip` a aplikaci otevřete. Potom ji v Nastavení systému, v části Soukromí a zabezpečení, povolte tlačítkem *Přesto otevřít*.
+
+## Jak je postavený
+
+Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://tauri.app). Rozhraní je čisté HTML, CSS a JavaScript bez závislostí.
+
+| Kde | Co |
+| --- | --- |
+| `ui/` | rozhraní: `app.js` (fotky a štítky), `guide.js` (průvodce a prohlídka) |
+| `src-tauri/src/library.rs` | průchod disku a sledování změn |
+| `src-tauri/src/db.rs` | cache a štítky v SQLite |
+| `src-tauri/src/thumbs.rs` | náhledy |
+| `src-tauri/src/raw.rs` | hotový náhled a údaje ze souborů RAW |
+| `src-tauri/src/places.rs` | souřadnice na název města |
+| `src-tauri/src/rules.rs` | co je fotka, co se přeskakuje, návrh štítku podle složky |
+
+- **Cache.** Fotka se stejnou cestou, velikostí a časem se znovu nečte. Změny hlásí systém, pro jistotu se vše projde při spuštění a pak každých 30 minut.
+- **Přesuny.** Přesunutá fotka se pozná podle velikosti a času, takže jí štítky zůstanou.
+- **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
+- **Cloud.** Fotky uložené jen v OneDrive nebo iCloudu se samy nestahují.
+- **HEIC** dekóduje na Macu systém, jinde přibalený [heifer](https://github.com/HarpeLm/Heifer).
+- **Data** jsou ve Windows v `%LOCALAPPDATA%\cz.suplik.app`, na Macu v `~/Library/Application Support/cz.suplik.app`.
+
+## Sestavení
+
+Na Macu, příkazy v `src-tauri`:
+
+```bash
+brew install rustup mingw-w64
+rustup target add x86_64-pc-windows-gnu x86_64-apple-darwin
+cargo test
+```
+
+Windows, jediný soubor `suplik.exe`:
+
+```bash
+cargo build --release --features custom-protocol --target x86_64-pc-windows-gnu --target-dir target-win
+```
+
+Mac, Apple i Intel:
+
+```bash
+npx @tauri-apps/cli@2 build --bundles app --target universal-apple-darwin
+```
+
+Rozhraní v prohlížeči na http://127.0.0.1:4173:
+
+```bash
+SUPLIK_DATA=/tmp/suplik cargo run --example dev_server -- /cesta/k/fotkam
+```
+
+## Poděkování
+
+Místa: [GeoNames](https://www.geonames.org), CC BY 4.0. Ukázkové fotky: [raw.pixls.us](https://raw.pixls.us), CC0. Licence knihoven: [ui/licence.txt](ui/licence.txt).

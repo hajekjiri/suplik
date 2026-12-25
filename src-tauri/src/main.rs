@@ -1,0 +1,61 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use serde_json::{Value, json};
+use std::sync::Arc;
+use suplik::{api, library::Library, thumbs};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+struct App { lib: Arc<Library>, pool: Arc<thumbs::Pool>, thumbs: std::path::PathBuf }
+
+#[tauri::command(async)]
+fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Result<Value, String> {
+    match &*cmd {
+        "pick_folder" => {
+            let Some(p) = app.dialog().file().set_title("Vyberte složku s fotkami").blocking_pick_folder() else { return Ok(json!(false)) };
+            let path = p.into_path().map_err(|e| e.to_string())?;
+            api::call(&state.lib, "add_folder", json!({ "path": path }))?;
+            Ok(json!(true))
+        }
+        "reveal" => {
+            let id = args["id"].as_i64().unwrap_or(-1);
+            let f = state.lib.db().file(id).ok_or("Fotka už tu není.")?;
+            tauri_plugin_opener::reveal_item_in_dir(&f.path).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        _ => api::call(&state.lib, &cmd, args),
+    }
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") { let _ = w.unminimize(); let _ = w.set_focus(); }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .register_asynchronous_uri_scheme_protocol("foto", |ctx, req, respond| {
+            let (app, path) = (ctx.app_handle().clone(), req.uri().path().to_string());
+            let Some(state) = app.try_state::<App>() else { return };
+            state.pool.push({
+                let app = app.clone();
+                move || {
+                    let s = app.state::<App>();
+                    let a = thumbs::serve(&s.lib, &s.thumbs, &path);
+                    let cache = if a.status == 200 { "max-age=31536000, immutable" } else { "no-store" };
+                    respond.respond(tauri::http::Response::builder().status(a.status).header("content-type", a.mime).header("cache-control", cache).body(a.body).unwrap());
+                }
+            });
+        })
+        .setup(|app| {
+            let data = match std::env::var_os("SUPLIK_DATA") { Some(d) => d.into(), None => app.path().app_local_data_dir()? };
+            let home = app.path().home_dir()?.to_string_lossy().to_string();
+            let lib = suplik::open(&data, &home)?;
+            lib.start();
+            thumbs::prepare(lib.clone(), data.join("nahledy"));
+            app.manage(App { lib, pool: thumbs::Pool::start(), thumbs: data.join("nahledy") });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![call])
+        .run(tauri::generate_context!())
+        .expect("Šuplík se nepodařilo spustit");
+}
