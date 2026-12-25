@@ -25,6 +25,7 @@ Klávesy `1` až `9` přidají naposledy použitý štítek, šipky přecházej�
 
 - **Windows 10 a 11:** otevřete `Suplik.exe`, klikněte na *Další informace* a *Přesto spustit*. Nic se neinstaluje.
 - **macOS 13 a novější, Apple i Intel:** rozbalte `Suplik-Mac.zip` a aplikaci otevřete. Potom ji v Nastavení systému, v části Soukromí a zabezpečení, povolte tlačítkem *Přesto otevřít*.
+- **Linux, x86-64:** povolte souboru `Suplik-Linux.AppImage` spouštění a otevřete ho. Potřebuje FUSE (balíček `fuse3`), nebo volbu `--appimage-extract-and-run`.
 
 ## Jak je postavený
 
@@ -45,7 +46,7 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 - **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
 - **Cloud.** Fotky uložené jen v OneDrive nebo iCloudu se samy nestahují.
 - **HEIC** dekóduje na Macu systém, jinde přibalený [heifer](https://github.com/HarpeLm/Heifer).
-- **Data** jsou ve Windows v `%LOCALAPPDATA%\cz.suplik.app`, na Macu v `~/Library/Application Support/cz.suplik.app`.
+- **Data** jsou ve Windows v `%LOCALAPPDATA%\cz.suplik.app`, na Macu v `~/Library/Application Support/cz.suplik.app`, v Linuxu v `~/.local/share/cz.suplik.app`.
 
 ## Sestavení
 
@@ -67,6 +68,12 @@ Mac, Apple i Intel:
 
 ```bash
 npx @tauri-apps/cli@2 build --bundles app --target universal-apple-darwin
+```
+
+Linux, v Dockeru, z kořene projektu:
+
+```bash
+sh tools/build_linux.sh
 ```
 
 Rozhraní v prohlížeči na http://127.0.0.1:4173:
