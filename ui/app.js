@@ -1,5 +1,6 @@
 import { $, call, closeDialog, fold, foto, h, icon, monthName, num, openDialog, photosN, plural, toast } from './lib.js'
 import { startGuide, startTour } from './guide.js'
+import * as update from './update.js'
 
 const KINDS = [['folder', 'Podle složek'], ['pin', 'Podle místa'], ['calendar', 'Podle data']]
 const KIND_ICON = ['folder', 'pin', 'calendar']
@@ -58,6 +59,7 @@ function drawSide() {
   const o = state.overview, top = $('side').scrollTop
   const none = !filter.tags.length && !filter.suggestion && !filter.untagged
   const kids = [
+    ...updateCard(),
     drawer('', 'photos', 'Všechny fotky', o.total, none && !filter.text, () => setFilter({})),
     drawer('', 'empty', 'Bez štítku', o.untagged, filter.untagged, () => setFilter({ untagged: true })),
     h('h2', 'Štítky')
@@ -77,6 +79,34 @@ function drawSide() {
   })
   $('side').replaceChildren(...kids)
   $('side').scrollTop = top
+}
+
+// ---------- nové verze ----------
+function updateCard() {
+  const u = update.known(state.version)
+  return u ? [h('div.update', h('button', { onclick: () => updateDialog(u) }, icon('gift'), h('span', h('b', 'Je tu nová verze'), h('small', `Šuplík ${u.version}`))),
+    h('button.later', { title: 'Připomenout za týden', 'aria-label': 'Připomenout novou verzi za týden', onclick: () => { update.snooze(); drawSide() } }, icon('x')))] : []
+}
+function updateDialog(u) {
+  openDialog(h('h2', `Nová verze ${u.version}`), u.notes.length ? [h('h3', 'Co je nového'), h('ul', u.notes.map(n => h('li', n)))] : null,
+    h('h3', 'Jak na to'), h('ol', h('li', 'Stáhněte novou verzi ze stránky, která se otevře.'), h('li', 'Zavřete tenhle Šuplík.'), h('li', 'Otevřete ten nový. Štítky zůstanou.')),
+    foot(h('button.second', { onclick: closeDialog }, 'Teď ne'), h('button.primary', { onclick: guard(async () => { await call('download_page'); closeDialog() }) }, 'Otevřít stránku')))
+}
+// Na pozadí potichu: bez internetu se nic neděje, zkusí se to za hodinu.
+async function autoUpdate() {
+  if (!update.due()) return
+  try { await update.check(state.os); drawSide() } catch (e) { console.info('Novou verzi se nepodařilo zjistit:', e) }
+}
+async function checkNow(e) {
+  const b = e.currentTarget
+  b.disabled = true; b.textContent = 'Zjišťuji…'
+  try {
+    await update.check(state.os)
+    const u = update.known(state.version, true)
+    drawSide()
+    if (u) return updateDialog(u)
+    b.replaceWith(h('b', 'Máte nejnovější verzi.'))
+  } catch { b.disabled = false; b.textContent = 'Nepovedlo se, zkusit znovu' }
 }
 
 // ---------- nadpis ----------
@@ -488,7 +518,10 @@ function help() {
     q('Přesunul jsem fotky jinam', 'To nevadí, štítky jim zůstanou. Fotky z odpojeného disku se vrátí, jakmile ho znovu připojíte.'),
     h('h3', 'Zkratky na klávesnici'),
     h('dl', [['← →', 'předchozí a další fotka'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
-    h('p', h('small', `Šuplík ${state.version}. Názvy míst: GeoNames.org, licence CC BY 4.0.`), ' ', h('button.more', { onclick: licences }, 'Licence')),
+    h('h3', 'Verze'),
+    h('div.item', h('span', `Šuplík ${state.version}`), h('button.plain', { onclick: checkNow }, 'Zjistit novou verzi')),
+    h('label.item', h('input', { type: 'checkbox', checked: update.enabled(), onchange: e => { update.setEnabled(e.target.checked); drawSide(); autoUpdate() } }), h('span', 'Jednou denně se na internetu podívat, jestli nevyšla nová verze. O vás ani o fotkách se nic neposílá.')),
+    h('p', h('small', `Názvy míst: GeoNames.org, licence CC BY 4.0.`), ' ', h('button.more', { onclick: licences }, 'Licence')),
     foot(h('button.second', { onclick: closeDialog }, 'Zavřít')))
 }
 const licences = guard(async () => { openDialog(h('h2', 'Licence'), h('pre', await (await fetch('licence.txt')).text()), foot(h('button.primary', { onclick: help }, 'Zpět'))); $('dialog').scrollTop = 0 })
@@ -550,3 +583,5 @@ addEventListener('contextmenu', e => { if (!e.target.matches('input')) e.prevent
 await refresh()
 if (!state.onboarded) guide(false)
 poll()
+setTimeout(autoUpdate, 5000)
+setInterval(autoUpdate, 3600 * 1000)

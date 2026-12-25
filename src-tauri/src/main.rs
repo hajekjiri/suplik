@@ -22,6 +22,11 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
             tauri_plugin_opener::reveal_item_in_dir(&f.path).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
+        // Adresa je pevně v programu, ne ze serveru, aby nikoho nešlo poslat jinam.
+        "download_page" => {
+            tauri_plugin_opener::open_url("https://suplik.jirihajek.eu", None::<&str>).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
         _ => api::call(&state.lib, &cmd, args),
     }
 }

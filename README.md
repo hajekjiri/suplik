@@ -1,7 +1,7 @@
 <p align="center"><img src="ui/logo.svg" width="120" alt=""></p>
 <h1 align="center">Šuplík</h1>
 <p align="center">Všechny vaše fotky v jednom šuplíku.<br>Prohlížeč, který fotky v počítači sám najde a pomůže vám si je popsat štítky.</p>
-<p align="center"><a href="https://suplik.jirihajek.eu"><b>Stáhnout Šuplík</b></a></p>
+<p align="center"><a href="https://github.com/hajekjiri/suplik/releases/latest"><b>Stáhnout nejnovější verzi</b></a> nebo z <a href="https://suplik.jirihajek.eu">webu Šuplíku</a></p>
 
 ![Okno Šuplíku se štítky vlevo a fotkami podle měsíců vpravo](docs/aplikace.jpg)
 
@@ -10,7 +10,8 @@
 - **Najde fotky sám.** Projde celý počítač i připojené disky, nebo jen složky, které vyberete. Nové, přesunuté a smazané fotky pozná hned.
 - **Navrhuje štítky** podle složky, místa a měsíce focení. Místo pozná bez internetu a pojmenuje ho česky.
 - **Rychle najde i staré fotky.** Vpravo je časová osa s roky a měsíci, stačí kliknout nebo táhnout.
-- **Bez vás na fotky nesahá.** Neupravuje je a nikam neposílá. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
+- **Bez vás na fotky nesahá.** Neupravuje je a nikam je neposílá. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
+- **Řekne o nové verzi.** Jednou denně si přečte veřejný soubor s čísly verzí, nic o vás ani o fotkách přitom neposílá. V Nápovědě to jde vypnout.
 - **Zobrazí i fotky z iPhonu (HEIC) a RAW** bez doplňků do systému.
 - **Je rychlý.** 20 000 fotek projde poprvé za 0,3 s a příště za 0,04 s (měřeno na MacBooku s malými JPEG).
 
@@ -36,7 +37,7 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 
 | Kde | Co |
 | --- | --- |
-| `ui/` | rozhraní: `app.js` (fotky a štítky), `guide.js` (průvodce a prohlídka) |
+| `ui/` | rozhraní: `app.js` (fotky a štítky), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
 | `src-tauri/src/library.rs` | průchod disku a sledování změn |
 | `src-tauri/src/db.rs` | cache a štítky v SQLite |
 | `src-tauri/src/thumbs.rs` | náhledy |
@@ -59,6 +60,7 @@ Na Macu, příkazy v `src-tauri`:
 brew install rustup mingw-w64
 rustup target add x86_64-pc-windows-gnu x86_64-apple-darwin
 cargo test
+node --test ../tools/test_update.mjs
 ```
 
 Windows, jediný soubor `suplik.exe`:

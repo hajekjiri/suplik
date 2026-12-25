@@ -20,6 +20,7 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
             Ok(json!({
                 "overview": overview, "configured": lib.configured(), "whole": lib.whole(), "folders": lib.folders(), "excluded": lib.excluded(),
                 "min_size": lib.min_size(), "onboarded": lib.ui().get::<bool>("onboarded").unwrap_or(false), "version": env!("CARGO_PKG_VERSION"), "mac": cfg!(target_os = "macos"),
+                "os": if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "mac" } else { "linux" },
             }))
         }
         "list" => read!(lib.ui().list(&a.filter)),
