@@ -15,5 +15,5 @@ docker run --rm --platform linux/amd64 -v "$PWD:/repo:ro" -v "$PWD/dist:/out" -v
   else
     cd /target/release/bundle/appimage
     for f in tools/*.AppImage; do printf "\\000\\000\\000" | dd of=$f bs=1 seek=8 conv=notrunc status=none; done
-    PATH=$PWD/tools:$PATH ARCH=x86_64 LDAI_OUTPUT=/out/Suplik-Linux.AppImage tools/linuxdeploy-*.AppImage --appdir "Šuplík.AppDir" --plugin gtk --output appimage
+    PATH=$PWD/tools:$PATH ARCH=x86_64 LDAI_OUTPUT=/out/Suplik-Linux.AppImage tools/linuxdeploy-[0-9]*.AppImage --appdir "Šuplík.AppDir" --plugin gtk --output appimage
   fi'
