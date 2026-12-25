@@ -14,6 +14,7 @@ foreach ($i in 1..12) {
 }
 Copy-Item src-tauri/tests/data/zkouska.heic (Join-Path $foto 'iphone.HEIC')
 $env:SUPLIK_DATA = $data
+$env:PYTHONUTF8 = 1 # jinak Python ve Windows nevypíše „ů“
 $env:FOTO = Split-Path $foto
 python -c "import json,os,sqlite3; c=sqlite3.connect(os.path.join(os.environ['SUPLIK_DATA'],'suplik.db')); c.execute('CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)'); c.executemany('INSERT INTO settings VALUES(?,?)',[('folders',json.dumps([os.environ['FOTO']])),('onboarded','true'),('min_size','0')]); c.commit()"
 $pred = (Get-FileHash $Program).Hash
@@ -31,7 +32,7 @@ $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 $b = New-Object Drawing.Bitmap $s.Width, $s.Height; $g = [Drawing.Graphics]::FromImage($b)
 $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD/snimky/$Snimek.png")
 if (-not $bezi) { throw 'Šuplík neběží.' }
-python -c "import os,sqlite3; n=sqlite3.connect(os.path.join(os.environ['SUPLIK_DATA'],'suplik.db')).execute(\"SELECT count(*), sum(thumb_v<>'') FROM photos\").fetchone(); print('fotek, náhledů:', n); assert n==(13,13)"
+python -c "import os,sqlite3; n=sqlite3.connect(os.path.join(os.environ['SUPLIK_DATA'],'suplik.db')).execute('SELECT count(*), sum(length(thumb_v)>0) FROM photos').fetchone(); print('fotek, náhledů:', n); assert n==(13,13)"
 if ($LASTEXITCODE) { throw 'Náhledy nesedí.' }
 if ($Aktualizovat -and (Get-ChildItem (Split-Path $Program) -Force -Filter '*.stary')) { throw 'Stará verze se neuklidila.' }
 $bezi | Stop-Process
