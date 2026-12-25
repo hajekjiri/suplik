@@ -4,8 +4,6 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-25
-
 ### Added
 
 - Aktualizace jedním kliknutím. Šuplík novou verzi stáhne, ověří její podpis, vymění se a znovu se otevře.
@@ -56,8 +54,7 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 - Průvodce prvním spuštěním, prohlídka aplikace a nápověda.
 - Verze pro Windows, Mac a Linux.
 
-[Unreleased]: https://github.com/hajekjiri/suplik/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/hajekjiri/suplik/compare/v0.3.0...v1.0.0
+[Unreleased]: https://github.com/hajekjiri/suplik/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/hajekjiri/suplik/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hajekjiri/suplik/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/hajekjiri/suplik/releases/tag/v0.1.0
