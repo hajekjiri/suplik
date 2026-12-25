@@ -108,9 +108,9 @@ function drawHeading() {
 }
 
 // ---------- mřížka (kreslí se jen to, co je vidět) ----------
-const GAP = 12, HEAD = 56
+const GAP = 12, HEAD = 56, PAD = 18 + 74 // vlevo okraj, vpravo místo pro časovou osu
 function layout() {
-  const width = $('scroller').clientWidth - 36, want = Number($('size').value)
+  const width = $('scroller').clientWidth - PAD, want = Number($('size').value)
   cols = Math.max(1, Math.floor((width + GAP) / (want + GAP)))
   cell = (width - GAP * (cols - 1)) / cols
   rows = []
@@ -125,6 +125,7 @@ function layout() {
     }
   }
   $('grid').style.height = y + 'px'
+  drawRail()
   draw()
 }
 
@@ -143,16 +144,21 @@ function draw() {
     } else for (let i = r.from; i < r.to; i++) {
       const id = items[i][0]; keep.add(id)
       let e = tiles.get(id)
-      if (!e) { e = makeTile(id); tiles.set(id, e); $('grid').append(e) }
+      const known = details.get(id)
+      if (!e) { e = makeTile(id); tiles.set(id, e); $('grid').append(e); fill(e, known) }
       e.index = i
       Object.assign(e.style, { top: r.y + 'px', left: (i - r.from) * (cell + GAP) + 'px', width: cell + 'px', height: cell + 'px' })
       e.classList.toggle('sel', selected.has(id))
-      if (!details.has(id) && !waiting.has(id)) { need.push(id); waiting.add(id) }
+      if (!known && !waiting.has(id)) need.push(id)
     }
   }
-  for (const [k, e] of tiles) if (!keep.has(k)) { e.remove(); tiles.delete(k) }
-  if (need.length) load(need)
+  for (const [k, e] of tiles) if (!keep.has(k)) { e.querySelector('img')?.removeAttribute('src'); e.remove(); tiles.delete(k) }
+  moveRail()
+  // Při rychlém skoku v čase se nenačítá všechno, co jen problikne kolem.
+  clearTimeout(loading)
+  if (need.length) loading = setTimeout(() => { need.forEach(id => waiting.add(id)); load(need) }, scrubbing ? 90 : 0)
 }
+let loading, scrubbing = false
 async function load(ids) {
   const into = details
   for (let i = 0; i < ids.length; i += 400) {
@@ -168,13 +174,19 @@ function makeTile(id) {
   return t
 }
 function fill(t, d) {
-  if (!t) return
+  if (!t || !d) return
   t.setAttribute('aria-label', d.name); t.title = d.name
   if (t.v !== d.v + d.offline) {
     t.v = d.v + d.offline
-    const img = h('img', { alt: '', draggable: false, src: foto('thumb', d.id, d.v) })
+    const img = h('img', { alt: '', draggable: false })
+    let tries = 0
     img.onload = () => img.classList.add('ok')
-    img.onerror = () => img.replaceWith(h('div.noimg', icon(d.offline ? 'cloud' : 'photos'), d.offline ? 'Fotka je jen v cloudu' : d.name))
+    img.onerror = () => {
+      if (!img.isConnected || !img.getAttribute('src')) return
+      if (!d.offline && ++tries < 3) return void setTimeout(() => { if (img.isConnected) img.src = foto('thumb', d.id, d.v) + '&r=' + tries }, 400 * tries)
+      img.replaceWith(h('div.noimg', icon(d.offline ? 'cloud' : 'photos'), d.offline ? 'Fotka je jen v cloudu' : d.name))
+    }
+    img.src = foto('thumb', d.id, d.v)
     t.firstChild.replaceChildren(img)
   }
   const names = d.tags.map(x => x.name)
@@ -182,9 +194,13 @@ function fill(t, d) {
 }
 
 // ---------- výběr ----------
+let base = new Set()
 function pick(i, range) {
-  if (range && anchor >= 0) for (let j = Math.min(i, anchor); j <= Math.max(i, anchor); j++) selected.add(items[j][0])
-  else { const id = items[i][0]; selected.has(id) ? selected.delete(id) : selected.add(id); anchor = i }
+  // Se Shiftem platí úsek od poslední označené fotky; další kliknutí ho natáhne nebo zkrátí.
+  if (range && anchor >= 0) {
+    selected.clear(); base.forEach(id => selected.add(id))
+    for (let j = Math.min(i, anchor); j <= Math.max(i, anchor); j++) selected.add(items[j][0])
+  } else { const id = items[i][0]; selected.has(id) ? selected.delete(id) : selected.add(id); anchor = i; base = new Set(selected) }
   selectionChanged()
 }
 function selectionChanged() { draw(); drawSelection() }
@@ -197,7 +213,7 @@ function drawSelection() {
     selPanel = tagPanel(() => [...selected])
     const title = h('strong')
     selPanel.title = title
-    el.replaceChildren(h('div.row', title, h('button.plain', { onclick: () => { selected.clear(); selectionChanged() } }, icon('x'), 'Zrušit výběr')), h('div.row', selPanel.form, selPanel.quick), h('div.row.scroll', selPanel.tags, selPanel.hints))
+    el.replaceChildren(h('div.row', title, h('button.plain.danger', { onclick: () => askTrash([...selected]) }, icon('trash'), 'Smazat'), h('button.plain', { onclick: () => { selected.clear(); selectionChanged() } }, icon('x'), 'Zrušit výběr')), h('div.row', selPanel.form, selPanel.quick), h('div.row.scroll', selPanel.tags, selPanel.hints))
   }
   selPanel.title.textContent = plural(n, 'vybraná fotka', 'vybrané fotky', 'vybraných fotek')
   selPanel.update()
@@ -303,7 +319,8 @@ async function showPhoto(morph) {
   facts.replaceChildren(
     h('div', icon('calendar'), d.taken ? date : `${date} (podle souboru)`), d.place && h('div', icon('pin'), d.place), h('div', icon('photos'), d.name),
     h('button.plain', { title: d.path, onclick: guard(() => call('reveal', { id })) }, icon('folder'), 'Ukázat ve složce'),
-    h('button.plain', { onclick: () => hideFolder(d) }, icon('hide'), 'Nezobrazovat tuto složku'))
+    h('button.plain', { onclick: () => hideFolder(d) }, icon('hide'), 'Nezobrazovat tuto složku'),
+    h('button.plain.danger', { onclick: () => askTrash([id]) }, icon('trash'), 'Smazat fotku'))
   for (const n of [at + 1, at - 1]) { const nd = details.get(ids[n]); if (nd && !nd.offline) new Image().src = foto('full', nd.id, nd.v) }
 }
 function move(by) {
@@ -328,6 +345,102 @@ function reveal(i) {
 
 // ---------- okna ----------
 const foot = (...b) => h('div.foot', b)
+async function askTrash(ids) {
+  const n = ids.length
+  if (!n) return
+  const shown = await call('details', { ids: ids.slice(0, 5) })
+  openDialog(h('h2', n === 1 ? 'Smazat fotku?' : `Smazat ${photosN(n)}?`),
+    h('div.preview', shown.map(d => h('img', { alt: d.name, src: foto('thumb', d.id, d.v) })), n > 5 && h('b', `+${num(n - 5)}`)),
+    h('p', `${n === 1 ? 'Přesune se' : 'Přesunou se'} do Koše v počítači. Dokud ho nevysypete, můžete ${n === 1 ? 'ji' : 'je'} vrátit, i se štítky.`),
+    foot(h('button.second', { onclick: closeDialog, autofocus: true }, 'Nechat'), h('button.primary.red', { onclick: guard(() => trash('trash', ids)) }, icon('trash'), 'Do Koše')))
+}
+async function trash(cmd, ids) {
+  closeDialog()
+  const { left } = await call(cmd, { ids }), done = ids.filter(id => !left.includes(id)), n = done.length
+  if (n) {
+    toast(cmd === 'trash' ? (n === 1 ? 'Fotka je v Koši.' : `${photosN(n)} v Koši.`) : (n === 1 ? 'Fotka je smazaná.' : `Smazáno: ${photosN(n)}.`))
+    done.forEach(id => selected.delete(id)); anchor = -1; base = new Set()
+    if (viewer) {
+      const gone = new Set(done)
+      viewer.ids = viewer.ids.filter(id => !gone.has(id))
+      if (viewer.at >= viewer.ids.length) viewer.at = viewer.ids.length - 1
+      if (viewer.at < 0) closeViewer(); else { viewer.panel.key = null; showPhoto() }
+    }
+    await refresh()
+  }
+  if (!left.length) return
+  const m = left.length
+  if (cmd !== 'trash') return void openDialog(h('h2', 'Smazat se nepovedlo'), h('p', `${photosN(m)} zůstává na disku. Možná je používá jiný program, nebo je disk jen pro čtení.`), foot(h('button.primary', { onclick: closeDialog }, 'Rozumím')))
+  openDialog(h('h2', 'Do Koše to nejde'), h('p', `${m === 1 ? 'Tahle fotka je' : `${photosN(m)} je`} nejspíš na disku, který Koš nemá, třeba na flešce. Smazat jde jen natrvalo a vrátit to nepůjde.`),
+    foot(h('button.second', { onclick: closeDialog, autofocus: true }, 'Nechat'), h('button.primary.red', { onclick: guard(() => trash('delete_forever', left)) }, 'Smazat natrvalo')))
+}
+
+// ---------- časová osa ----------
+let marks = [], yearMarks = [], span = 1
+const maxScroll = () => Math.max(1, $('scroller').scrollHeight - $('scroller').clientHeight)
+function drawRail() {
+  const rail = $('rail'), s = $('scroller')
+  marks = rows.filter(r => r.ym)
+  rail.hidden = !marks.length || s.scrollHeight < s.clientHeight * 1.4
+  if (rail.hidden) return
+  span = rail.clientHeight - 28
+  const kids = [], years = yearMarks = []
+  let year = 0
+  for (const m of marks) {
+    m.at = 14 + Math.min(1, m.y / maxScroll()) * span
+    const y = Math.floor(m.ym / 100)
+    if (y !== year) { year = y; if (!years.length || m.at - years.at(-1).at > 24) years.push({ at: m.at, y, mark: m }) }
+  }
+  for (const { at, y } of years) kids.push(h('span.year', { css: { top: at + 'px' } }, String(y)))
+  let last = -99
+  for (const { at } of marks) if (at - last > 7 && !years.some(y => Math.abs(y.at - at) < 13)) { kids.push(h('i', { css: { top: at + 'px' } })); last = at }
+  rail.replaceChildren(...kids, h('div.grip'), h('div.bubble'))
+  moveRail()
+}
+const markAt = y => { let lo = 0, hi = marks.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; marks[m].y <= y + 1 ? lo = m : hi = m - 1 } return marks[lo] }
+let quiet
+function moveRail() {
+  const rail = $('rail')
+  if (rail.hidden || !marks.length) return
+  const p = Math.min(1, $('scroller').scrollTop / maxScroll()), m = markAt($('scroller').scrollTop)
+  rail.querySelector('.grip').style.top = 14 + p * span + 'px'
+  rail.setAttribute('aria-valuenow', Math.round(p * 100)); rail.setAttribute('aria-valuetext', monthName(m.ym))
+  if (!hovering) bubble(14 + p * span, m)
+}
+let hovering = false
+function bubble(top, m) {
+  const b = $('rail').querySelector('.bubble')
+  b.textContent = monthName(m.ym); b.style.top = Math.max(20, Math.min($('rail').clientHeight - 20, top)) + 'px'
+}
+function railPoint(e) { return Math.max(0, Math.min(1, (e.clientY - $('rail').getBoundingClientRect().top - 14) / span)) * maxScroll() }
+{
+  const rail = $('rail')
+  let from = 0
+  // Kliknutí na popisek roku míří přesně na ten rok, jinde na nejbližší měsíc.
+  const target = e => {
+    const at = e.clientY - rail.getBoundingClientRect().top
+    return yearMarks.find(y => Math.abs(y.at - at) < 11)?.mark ?? markAt(railPoint(e))
+  }
+  const jump = y => { $('scroller').scrollTop = y; draw() }
+  rail.onpointerdown = e => { e.preventDefault(); rail.setPointerCapture(e.pointerId); from = e.clientY; scrubbing = true; rail.classList.add('drag'); jump(target(e).y) }
+  rail.onpointermove = e => {
+    hovering = true
+    const y = railPoint(e)
+    if (scrubbing && Math.abs(e.clientY - from) > 3) { from = -99; jump(y) }
+    bubble(e.clientY - rail.getBoundingClientRect().top, scrubbing && from === -99 ? markAt(y) : target(e))
+  }
+  const end = () => { if (scrubbing) { scrubbing = false; rail.classList.remove('drag'); draw() } }
+  rail.onpointerup = rail.onpointercancel = end
+  rail.onpointerleave = () => { if (!scrubbing) { hovering = false; moveRail() } }
+  rail.onwheel = e => { $('scroller').scrollTop += e.deltaY }
+  rail.onkeydown = e => {
+    const i = marks.indexOf(markAt($('scroller').scrollTop))
+    const to = { ArrowDown: i + 1, ArrowUp: marks[i].y < $('scroller').scrollTop - 2 ? i : i - 1, Home: 0, End: marks.length - 1 }[e.key]
+    if (to === undefined) return
+    e.preventDefault(); e.stopPropagation(); hovering = false
+    jump(marks[Math.max(0, Math.min(marks.length - 1, to))].y)
+  }
+}
 function hideFolder(d) {
   const dir = d.path.slice(0, Math.max(d.path.lastIndexOf('/'), d.path.lastIndexOf('\\')))
   openDialog(h('h2', 'Nezobrazovat tuto složku?'), h('p', dir), h('p', 'Fotky z ní zmizí ze Šuplíku, v počítači ale zůstanou. Vrátit je můžete tlačítkem Složky.'),
@@ -366,16 +479,19 @@ function help() {
   openDialog(h('h2', 'Nápověda'),
     h('button.primary.replay', { onclick: () => { closeDialog(); guide(true) } }, icon('play'), 'Pustit průvodce znovu'),
     h('button.second.replay', { onclick: () => { closeDialog(); setFilter({}).then(startTour) } }, icon('search'), 'Ukázat, kde co je'),
-    q('Jak přidám štítek?', 'Klikněte na fotku, vpravo napište slovo a stiskněte Přidat.', 'Když chcete popsat víc fotek najednou, najeďte na ně a klikněte na kolečko v rohu. Dole se objeví lišta, kde štítek přidáte všem.'),
+    q('Jak přidám štítek?', 'Klikněte na fotku, vpravo napište slovo a stiskněte Přidat.', 'Když chcete popsat víc fotek najednou, najeďte na ně a klikněte na kolečko v rohu. Dole se objeví lišta, kde štítek přidáte všem.', 'Celou řadu fotek označíte rychle: označte první, podržte Shift a klikněte na poslední.'),
+    q('Jak smažu fotku?', 'Otevřete ji a vpravo dole klikněte na Smazat fotku. Víc fotek najednou nejdřív označte a pak klikněte na Smazat v dolní liště.', 'Fotky se přesunou do Koše v počítači. Když je z něj obnovíte, vrátí se do Šuplíku i se štítky.'),
+    q('Jak se dostanu ke starým fotkám?', 'Vpravo je časová osa s roky. Klikněte na rok nebo po ní táhněte myší.'),
     q('Co jsou čárkované návrhy?', 'Štítky, které by se mohly hodit: název složky, místo a měsíc pořízení. Dokud návrh nepotvrdíte, nic se nepřidá.'),
-    q('Stane se něco s mými fotkami?', 'Ne. Šuplík je jen ukazuje. Nepřesouvá je, nemaže, neupravuje a nikam je neposílá. Štítky si ukládá zvlášť, takže je v jiných programech neuvidíte.'),
+    q('Stane se něco s mými fotkami?', 'Bez vás ne. Šuplík je neupravuje ani nikam neposílá a do Koše dá jen to, co sami smažete. Štítky si ukládá zvlášť, takže je v jiných programech neuvidíte.'),
     q('Fotka se tu neukazuje', 'Podívejte se tlačítkem Složky, jestli její složku prohledávám. Obrázky menší než 20 kB vynechávám, aby se sem nepletly ikonky.'),
     q('Přesunul jsem fotky jinam', 'To nevadí, štítky jim zůstanou. Fotky z odpojeného disku se vrátí, jakmile ho znovu připojíte.'),
     h('h3', 'Zkratky na klávesnici'),
-    h('dl', [['← →', 'předchozí a další fotka'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
-    h('p', h('small', 'Názvy míst: GeoNames.org, licence CC BY 4.0.')),
+    h('dl', [['← →', 'předchozí a další fotka'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
+    h('p', h('small', `Šuplík ${state.version}. Názvy míst: GeoNames.org, licence CC BY 4.0.`), ' ', h('button.more', { onclick: licences }, 'Licence')),
     foot(h('button.second', { onclick: closeDialog }, 'Zavřít')))
 }
+const licences = guard(async () => { openDialog(h('h2', 'Licence'), h('pre', await (await fetch('licence.txt')).text()), foot(h('button.primary', { onclick: help }, 'Zpět'))); $('dialog').scrollTop = 0 })
 function guide(replay) {
   startGuide(async tour => { await setFilter({}); if (tour) requestAnimationFrame(() => startTour()) }, replay)
 }
@@ -389,7 +505,10 @@ $('search').oninput = () => { clearTimeout(typing); typing = setTimeout(() => se
 $('size').value = localStorage.size ?? 200
 $('size').oninput = () => { localStorage.size = $('size').value; layout() }
 let frame
-$('scroller').onscroll = () => { frame ??= requestAnimationFrame(() => { frame = null; draw() }) }
+$('scroller').onscroll = () => {
+  $('rail').classList.add('moving'); clearTimeout(quiet); quiet = setTimeout(() => $('rail').classList.remove('moving'), 1100)
+  frame ??= requestAnimationFrame(() => { frame = null; draw() })
+}
 new ResizeObserver(() => { if (state) layout() }).observe($('scroller'))
 
 addEventListener('keydown', e => {
@@ -411,13 +530,16 @@ addEventListener('keydown', e => {
   if (inInput && !(viewer && !e.target.value && e.key.startsWith('Arrow'))) return
   if (panel && /^[1-9]$/.test(e.key)) { const n = panel.quickNames[e.key - 1]; if (n) panel.add(n); return }
   if (panel && e.key.toLowerCase() === 't') { e.preventDefault(); panel.input.focus(); return }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && (viewer || selected.size)) { e.preventDefault(); askTrash(viewer ? [viewerPhoto()] : [...selected]); return }
+  if (!viewer && (e.key === 'PageDown' || e.key === 'PageUp')) { e.preventDefault(); $('scroller').scrollTop += (e.key === 'PageDown' ? 0.9 : -0.9) * $('scroller').clientHeight; return }
   const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key]
   if (viewer) { if (step && Math.abs(step) === 1) { e.preventDefault(); move(step) } return }
-  if (step && e.target.closest('.tile, body') && !e.target.closest('#side, #top, #selection')) {
+  if (step && e.target.closest('.tile, body') && !e.target.closest('#side, #top, #selection, #rail')) {
     e.preventDefault()
     focusAt = focusAt < 0 ? 0 : Math.max(0, Math.min(items.length - 1, focusAt + step))
     if (!items.length) return
     reveal(focusAt); tiles.get(items[focusAt][0])?.focus({ preventScroll: true })
+    if (e.shiftKey) { if (anchor < 0) pick(Math.max(0, Math.min(items.length - 1, focusAt - step))); pick(focusAt, true) }
   } else if (e.target.classList?.contains('tile')) {
     if (e.key === 'Enter') openViewer(e.target.index)
     else if (e.key === ' ') { e.preventDefault(); pick(e.target.index, e.shiftKey) }

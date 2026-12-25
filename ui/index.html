@@ -18,7 +18,10 @@
 <nav id="side" aria-label="Třídění fotek"></nav>
 <main id="main">
   <div id="heading"></div>
-  <div id="scroller"><div id="grid"></div><div id="empty" hidden></div></div>
+  <div id="wall">
+    <div id="scroller"><div id="grid"></div><div id="empty" hidden></div></div>
+    <div id="rail" role="slider" tabindex="0" aria-orientation="vertical" aria-label="Časová osa" aria-valuemin="0" aria-valuemax="100" hidden></div>
+  </div>
 </main>
 <section id="selection" aria-label="Vybrané fotky"></section>
 <div id="status" role="status"></div>

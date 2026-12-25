@@ -16,10 +16,10 @@ fn main() {
     let server = Server::http("127.0.0.1:4173").unwrap();
     for mut req in server.incoming_requests() {
         let (lib, dir, ui, pick) = (lib.clone(), data.join("nahledy"), ui.clone(), pick.clone());
-        pool.push(move || {
+        pool.push(move |late| {
             let url = req.url().split('?').next().unwrap().to_string();
             let (status, mime, body) = if let Some(p) = url.strip_prefix("/foto") {
-                let a = thumbs::serve(&lib, &dir, p);
+                let a = thumbs::answer(&lib, &dir, p, late);
                 (a.status, a.mime, a.body)
             } else if let Some(cmd) = url.strip_prefix("/call/") {
                 let args: Value = serde_json::from_reader(req.as_reader()).unwrap_or(json!({}));

@@ -60,7 +60,7 @@ const SCREENS = {
       h('div.choices',
         h('button.choice', { onclick: () => choose('whole', { n: 1 }) }, icon('computer'), h('b', 'V celém počítači'), h('span', 'Nejjednodušší volba. Projdu i připojené disky.')),
         h('button.choice', { onclick: () => choose('pick_folder') }, icon('folder'), h('b', 'Jen v jedné složce'), h('span', 'Vyberete ji v dalším okně. Další můžete přidat později.'))),
-      h('div.safe', icon('shield'), h('span', 'Vaše fotky zůstanou, kde jsou. Nic se nepřesouvá, nemaže ani neposílá na internet.'))
+      h('div.safe', icon('shield'), h('span', 'Vaše fotky zůstanou, kde jsou. Hledání nic nepřesune, nesmaže ani nepošle na internet.'))
     ]
   },
   finding: next => {
@@ -110,10 +110,11 @@ const STOPS = [
   ['#searchbox', 'Hledání', 'Napište třeba „moře“ nebo „Praha“. Háčky a čárky řešit nemusíte.'],
   ['#side', 'Štítky a návrhy', 'Kliknutím ukážete jen fotky s daným štítkem. Čárkovaně jsou návrhy, které čekají na potvrzení.'],
   ['.tile', 'Fotka', 'Kliknutím ji zvětšíte. Kolečkem v rohu jich vyberete víc a popíšete je najednou.'],
+  ['#rail', 'Časová osa', 'Klikněte na rok a hned jste u starších fotek. Můžete po ní i táhnout myší.'],
   ['#open-help', 'Nápověda', 'Když si nebudete vědět rady, klikněte sem. Najdete tu i celého průvodce.']
 ]
 export function startTour() {
-  const stops = STOPS.filter(s => document.querySelector(s[0]))
+  const stops = STOPS.filter(s => document.querySelector(s[0])?.offsetParent)
   const hole = h('div', { id: 'hole' }), card = h('div', { id: 'tourcard' }), t = $('tour')
   t.replaceChildren(hole, card); t.hidden = false
   const end = () => { t.hidden = true; removeEventListener('keydown', key, true); removeEventListener('resize', place) }
@@ -123,15 +124,15 @@ export function startTour() {
     if (!r) return
     const top = Math.max(r.top - 6, 4), height = Math.min(r.height + 12, innerHeight - top - 6)
     Object.assign(hole.style, { left: r.left - 6 + 'px', top: top + 'px', width: r.width + 12 + 'px', height: height + 'px' })
-    const right = r.right + 24 + 340 < innerWidth && r.height > 100
-    card.style.left = (right ? r.right + 24 : Math.max(12, Math.min(r.left, innerWidth - 356))) + 'px'
-    card.style.top = (right ? Math.min(top + 20, innerHeight - 240) : r.bottom + 22) + 'px'
+    const right = r.right + 24 + 340 < innerWidth && r.height > 100, left = !right && r.height > 300
+    card.style.left = (right ? r.right + 24 : left ? r.left - 370 : Math.max(12, Math.min(r.left, innerWidth - 356))) + 'px'
+    card.style.top = (right || left ? Math.min(top + 20, innerHeight - 240) : r.bottom + 22) + 'px'
   }
   const go = n => {
     if (n >= stops.length) return end()
     i = Math.max(0, n)
     const last = i === stops.length - 1
-    card.replaceChildren(h('h3', stops[i][1]), h('p', stops[i][2]), h('div', h('small', `${i + 1} ze ${stops.length}`), h('button.primary', { onclick: () => go(i + 1) }, last ? 'Rozumím' : 'Další')))
+    card.replaceChildren(h('h3', stops[i][1]), h('p', stops[i][2]), h('div', h('small', `${i + 1} z ${stops.length}`), h('button.primary', { onclick: () => go(i + 1) }, last ? 'Rozumím' : 'Další')))
     place()
     card.querySelector('button').focus({ preventScroll: true })
   }

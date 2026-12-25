@@ -9,7 +9,8 @@
 
 - **Najde fotky sám.** Projde celý počítač i připojené disky, nebo jen složky, které vyberete. Nové, přesunuté a smazané fotky pozná hned.
 - **Navrhuje štítky** podle složky, místa a měsíce focení. Místo pozná bez internetu a pojmenuje ho česky.
-- **Na fotky nesahá.** Nepřesouvá je, nemaže, neupravuje a nikam neposílá. Štítky si ukládá zvlášť a každý den je zálohuje.
+- **Rychle najde i staré fotky.** Vpravo je časová osa s roky a měsíci, stačí kliknout nebo táhnout.
+- **Bez vás na fotky nesahá.** Neupravuje je a nikam neposílá. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
 - **Zobrazí i fotky z iPhonu (HEIC) a RAW** bez doplňků do systému.
 - **Je rychlý.** 20 000 fotek projde poprvé za 0,3 s a příště za 0,04 s (měřeno na MacBooku s malými JPEG).
 
@@ -17,7 +18,9 @@
 | --- | --- |
 | ![Fotka Notre-Dame s návrhy štítků Výlet do Paříže, Paříž a Září 2026](docs/fotka.jpg) | ![Průvodce ukazuje nálepku se štítkem na fotce](docs/pruvodce.jpg) |
 
-Klávesy `1` až `9` přidají naposledy použitý štítek, šipky přecházejí mezi fotkami. Takhle jde velká složka popsat za pár minut.
+![Deset tisíc fotek s časovou osou od roku 2026 do roku 2010 vpravo](docs/osa.jpg)
+
+Klávesy `1` až `9` přidají naposledy použitý štítek, šipky přecházejí mezi fotkami, Shift označí celou řadu a Delete ji přesune do Koše.
 
 ## Spuštění
 
@@ -84,4 +87,8 @@ SUPLIK_DATA=/tmp/suplik cargo run --example dev_server -- /cesta/k/fotkam
 
 ## Poděkování
 
-Místa: [GeoNames](https://www.geonames.org), CC BY 4.0. Ukázkové fotky: [raw.pixls.us](https://raw.pixls.us), CC0. Licence knihoven: [ui/licence.txt](ui/licence.txt).
+Místa: [GeoNames](https://www.geonames.org), CC BY 4.0. Ukázkové fotky: [raw.pixls.us](https://raw.pixls.us), CC0. 
+
+## Licence
+
+Šuplík je pod licencí [MIT](LICENSE). Licence použitých knihoven a dat jsou v [ui/licence.txt](ui/licence.txt) a v aplikaci v Nápovědě. Změny jsou v [CHANGELOG.md](CHANGELOG.md).

@@ -19,7 +19,7 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
             let overview = lib.ui().overview().map_err(err)?;
             Ok(json!({
                 "overview": overview, "configured": lib.configured(), "whole": lib.whole(), "folders": lib.folders(), "excluded": lib.excluded(),
-                "min_size": lib.min_size(), "onboarded": lib.ui().get::<bool>("onboarded").unwrap_or(false), "mac": cfg!(target_os = "macos"),
+                "min_size": lib.min_size(), "onboarded": lib.ui().get::<bool>("onboarded").unwrap_or(false), "version": env!("CARGO_PKG_VERSION"), "mac": cfg!(target_os = "macos"),
             }))
         }
         "list" => read!(lib.ui().list(&a.filter)),
@@ -32,6 +32,19 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
         "undo" => write!(lib.db().undo()),
         "rename_tag" => write!(lib.db().rename_tag(a.id, &a.name)),
         "delete_tag" => write!(lib.db().delete_tag(a.id)),
+        "trash" => {
+            let left = lib.remove(&a.ids, |files| {
+                #[allow(unused_mut)]
+                let mut bin = trash::TrashContext::default();
+                // Bez Finderu, aby macOS nechtěl další povolení.
+                #[cfg(target_os = "macos")]
+                trash::macos::TrashContextExtMacos::set_delete_method(&mut bin, trash::macos::DeleteMethod::NsFileManager);
+                if bin.delete_all(files).is_err() { for f in files { if f.exists() { let _ = bin.delete(f); } } }
+            }).map_err(err)?;
+            Ok(json!({ "left": left }))
+        }
+        // Jen pro disky bez Koše a až po dalším potvrzení.
+        "delete_forever" => Ok(json!({ "left": lib.remove(&a.ids, |files| for f in files { let _ = std::fs::remove_file(f); }).map_err(err)? })),
         "onboarded" => write!(lib.db().set("onboarded", &true)),
         "whole" => { let on = a.n != 0; settings(lib, |l| l.db().set("whole", &on)) }
         "add_folder" => {

@@ -1,0 +1,40 @@
+# Changelog
+
+Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](https://keepachangelog.com/cs/1.1.0/), čísla verzí se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-25
+
+### Added
+
+- Časová osa s roky a měsíci místo posuvníku. Kliknutím nebo tažením se dá skočit ke starším fotkám.
+- Mazání fotek do Koše, jednotlivě i hromadně, s potvrzením. Fotka obnovená z Koše se vrátí i se štítky.
+- Klávesa Delete pro mazání, Shift s šipkami pro výběr a Page Up a Page Down pro posun.
+- Číslo verze a licence použitých knihoven v nápovědě.
+- Licence MIT.
+
+### Changed
+
+- Výběr se Shiftem jde dalším kliknutím prodloužit i zkrátit.
+- Při rychlém posunu se nenačítají náhledy, které jen probliknou kolem.
+
+### Fixed
+
+- Náhledy zmizely, když se člověk vrátil k fotkám, které už jednou viděl.
+- Náhled, který se napoprvé nepovedl načíst, se zkusí znovu.
+- Poškozená fotka mohla nechat dlaždici navždy prázdnou.
+
+## [0.1.0] - 2026-12-25
+
+### Added
+
+- Hledání fotek v celém počítači nebo ve vybraných složkách a sledování změn na disku.
+- Štítky a jejich návrhy podle složky, místa a měsíce focení.
+- Zobrazení fotek HEIC a RAW bez doplňků do systému.
+- Průvodce prvním spuštěním, prohlídka aplikace a nápověda.
+- Verze pro Windows, Mac a Linux.
+
+[Unreleased]: https://github.com/hajekjiri/suplik/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hajekjiri/suplik/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/hajekjiri/suplik/releases/tag/v0.1.0

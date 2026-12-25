@@ -38,9 +38,9 @@ fn main() {
             let Some(state) = app.try_state::<App>() else { return };
             state.pool.push({
                 let app = app.clone();
-                move || {
+                move |late| {
                     let s = app.state::<App>();
-                    let a = thumbs::serve(&s.lib, &s.thumbs, &path);
+                    let a = thumbs::answer(&s.lib, &s.thumbs, &path, late);
                     let cache = if a.status == 200 { "max-age=31536000, immutable" } else { "no-store" };
                     respond.respond(tauri::http::Response::builder().status(a.status).header("content-type", a.mime).header("cache-control", cache).body(a.body).unwrap());
                 }

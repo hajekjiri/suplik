@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs::Metadata;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -156,6 +156,16 @@ impl Library {
         }
         if changed { self.touch() }
         Ok(())
+    }
+    /// Smaže soubory způsobem `how` a vrátí čísla těch, které na disku zůstaly.
+    /// Záznam i štítky zůstávají v databázi, takže fotka obnovená z Koše se vrátí i s nimi.
+    pub fn remove(&self, ids: &[i64], how: impl Fn(&[PathBuf])) -> rusqlite::Result<Vec<i64>> {
+        let files: Vec<(i64, PathBuf)> = { let db = self.files(); ids.iter().filter_map(|id| Some((*id, db.file(*id)?.path.into()))).collect() };
+        for part in files.chunks(100) { how(&part.iter().map(|f| f.1.clone()).collect::<Vec<_>>()) }
+        let (gone, left): (Vec<_>, Vec<_>) = files.iter().partition(|(_, p)| std::fs::symlink_metadata(p).is_err_and(|e| is_gone(&e)));
+        self.db().mark_missing(&gone.iter().map(|f| f.0).collect::<Vec<_>>())?;
+        self.touch();
+        Ok(left.iter().map(|f| f.0).collect())
     }
     /// Než se fotka označí za zmizelou, ověří se to přímo na disku. Štítky zůstávají v databázi.
     fn drop_gone(&self, rows: Vec<(i64, String)>, roots: &[String], ex: &[String], min: i64) -> rusqlite::Result<bool> {

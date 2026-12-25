@@ -1,9 +1,9 @@
 #!/bin/sh
-# Sestaví dist/Suplik-Linux.AppImage v Dockeru (Ubuntu 22.04, x86_64).
+# Sestaví dist/Suplik-Linux.AppImage v Dockeru (Ubuntu 22.04, x86_64). Po 10 minutách to vzdá.
 set -e
 cd "$(dirname "$0")/.."
 docker build -q --platform linux/amd64 -t suplik-linux -f tools/linux.Dockerfile tools
-docker run --rm --platform linux/amd64 -v "$PWD:/repo:ro" -v "$PWD/dist:/out" -v suplik-linux-target:/target -v suplik-linux-cargo:/root/.cargo/registry suplik-linux sh -ec '
+docker run --rm --platform linux/amd64 -v "$PWD:/repo:ro" -v "$PWD/dist:/out" -v suplik-linux-target:/target -v suplik-linux-cargo:/root/.cargo/registry suplik-linux timeout 600 sh -ec '
   mkdir /src && cd /repo && tar c --exclude=target --exclude=target-win --exclude=.git --exclude=dist . | tar x -C /src
   cd /src/src-tauri && cargo test --quiet
   tauri="npx -y @tauri-apps/cli@2"

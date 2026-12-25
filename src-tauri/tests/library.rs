@@ -194,3 +194,32 @@ fn raw_preview_is_the_largest_jpeg() {
     assert!(suplik::raw::preview(&[0xff, 0xd8, 0xff]).is_none());
     assert!(suplik::raw::preview(b"").is_none());
 }
+#[test]
+fn removed_photo_comes_back_with_tags() {
+    let e = env();
+    photo(&e.root.join("a.jpg"), 1);
+    photo(&e.root.join("b.jpg"), 2);
+    e.lib.scan().unwrap();
+    let (a, b) = (find(&e.lib, "a.jpg")[0], find(&e.lib, "b.jpg")[0]);
+    e.lib.db().add_tag(&[a], "Moře").unwrap();
+    // místo Koše se soubor jen odsune stranou, „b“ se smazat nepovede
+    let bin = e.data.join("kos.jpg");
+    let left = e.lib.remove(&[a, b, 999], |files| for f in files { if f.ends_with("a.jpg") { fs::rename(f, &bin).unwrap() } }).unwrap();
+    assert_eq!(left, [b]);
+    assert_eq!(all(&e.lib), [b]);
+    fs::rename(&bin, e.root.join("a.jpg")).unwrap();
+    e.lib.scan().unwrap();
+    assert_eq!(find(&e.lib, "moře"), [a]);
+}
+#[test]
+fn late_and_broken_thumbnails_still_answer() {
+    let e = env();
+    assert_eq!(thumbs::answer(&e.lib, &e.data, "/thumb/1", true).status, 503);
+    let pool = thumbs::Pool::start();
+    let (tx, rx) = std::sync::mpsc::channel();
+    for _ in 0..2000 { let tx = tx.clone(); pool.push(move |late| { if !late { std::thread::sleep(Duration::from_millis(1)) } tx.send(late).unwrap() }) }
+    drop(tx);
+    let answers: Vec<bool> = rx.iter().collect();
+    assert_eq!(answers.len(), 2000); // žádný požadavek se neztratil
+    assert!(answers.contains(&true));
+}

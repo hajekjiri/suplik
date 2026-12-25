@@ -1,8 +1,9 @@
 [package]
 name = "suplik"
-version = "0.1.0"
+version = "0.2.0"
 description = "Šuplík – prohlížeč fotek se štítky"
 edition = "2024"
+license = "MIT"
 
 [lib]
 name = "suplik"
@@ -28,6 +29,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 heifer = { version = "1.10", default-features = false, features = ["heic", "avif"] }
 jpeg-decoder = { version = "0.3", default-features = false }
 kamadak-exif = "0.6"
+trash = "5.4"
 unicode-normalization = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]

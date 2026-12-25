@@ -40,6 +40,7 @@ h1, h2, h3, p { margin: 0; text-wrap: balance; }
 .second { background: var(--panel); border: 2px solid var(--line); }
 .primary:active, .second:active, .plain:active { transform: scale(.96); }
 .danger { color: var(--danger); }
+.primary.red { background: #b3372b; color: #fff; }
 
 /* postranní panel: každá položka je malý šuplík */
 #side { overflow-y: auto; padding: 18px 14px 40px; }
@@ -61,7 +62,18 @@ h1, h2, h3, p { margin: 0; text-wrap: balance; }
 #heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 18px 26px 10px 18px; min-height: 66px; }
 #heading h2 { font-size: 25px; letter-spacing: -.02em; margin-right: 8px; }
 #heading .count { color: var(--soft); margin-right: auto; }
-#scroller { flex: 1; overflow-y: auto; padding: 0 18px 120px; position: relative; }
+#wall { flex: 1; min-height: 0; position: relative; }
+#scroller { position: absolute; inset: 0; overflow-y: auto; padding: 0 74px 120px 18px; scrollbar-width: none; } #scroller::-webkit-scrollbar { display: none; }
+/* časová osa */
+#rail { position: absolute; top: 0; right: 0; bottom: 0; width: 70px; cursor: pointer; touch-action: none; border-radius: 14px; }
+#rail .year, #rail i { position: absolute; right: 16px; transform: translateY(-50%); pointer-events: none; }
+#rail .year { padding: 1px 7px; border-radius: 7px; font-size: 14px; font-weight: 650; color: var(--soft); background: var(--bg); font-variant-numeric: tabular-nums; transition: color .2s, transform .25s var(--spring); }
+#rail i { right: 33px; width: 5px; height: 5px; border-radius: 50%; background: var(--soft); opacity: .4; transition: opacity .2s; }
+#rail:hover i, #rail.drag i { opacity: .85; } #rail:hover .year, #rail.drag .year { color: var(--ink); }
+#rail .grip { position: absolute; right: 2px; width: 7px; height: 34px; margin-top: -17px; border-radius: 4px; background: var(--main); pointer-events: none; transition: width .2s; } #rail:hover .grip, #rail.drag .grip { width: 10px; }
+#rail .bubble { position: absolute; right: 74px; padding: 9px 18px; border-radius: 12px; background: var(--main); color: var(--main-ink); font-size: 18px; font-weight: 700; white-space: nowrap; box-shadow: var(--lift); pointer-events: none; opacity: 0; transform: translate(12px, -50%) scale(.9); transform-origin: right; transition: opacity .18s, transform .28s var(--spring); }
+#rail .bubble::after { content: ""; position: absolute; left: 100%; top: 50%; margin: -7px 0 0 -1px; border: 7px solid transparent; border-left-color: var(--main); }
+#rail:hover .bubble, #rail.moving .bubble, #rail.drag .bubble, #rail:focus-visible .bubble { opacity: 1; transform: translate(0, -50%); }
 #grid { position: relative; }
 .month { position: absolute; left: 0; font-size: 18px; font-weight: 700; padding: 18px 4px 0; }
 .tile { position: absolute; border-radius: 14px; background: var(--wash); transition: transform .28s var(--ease), box-shadow .28s; cursor: zoom-in; }
@@ -96,7 +108,7 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 @keyframes pop { from { transform: scale(.6); opacity: 0; } }
 
 /* lišta výběru */
-#selection { position: fixed; left: 298px; right: 18px; bottom: 18px; z-index: 4; padding: 16px 18px; display: grid; gap: 12px; border-radius: 20px; background: var(--panel); box-shadow: var(--lift), inset 0 0 0 1px var(--line); transform: translateY(calc(100% + 40px)); visibility: hidden; transition: transform .45s var(--ease), visibility .45s; }
+#selection { position: fixed; left: 298px; right: 86px; bottom: 18px; z-index: 4; padding: 16px 18px; display: grid; gap: 12px; border-radius: 20px; background: var(--panel); box-shadow: var(--lift), inset 0 0 0 1px var(--line); transform: translateY(calc(100% + 40px)); visibility: hidden; transition: transform .45s var(--ease), visibility .45s; }
 #selection.up { transform: none; visibility: visible; }
 #selection .row { display: flex; gap: 12px; align-items: center; } #selection .row strong { font-size: 18px; margin-right: auto; }
 #selection .tagform { flex: 0 0 340px; }
@@ -162,6 +174,8 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 #tourcard h3 { font-size: 20px; } #tourcard div { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
 
 /* okna a hlášky */
+.preview { display: flex; align-items: center; gap: 10px; margin: 4px 0 16px; } .preview img { width: 92px; height: 92px; object-fit: cover; border-radius: 12px; background: var(--wash); } .preview b { font-size: 20px; color: var(--soft); }
+dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Consolas, monospace; color: var(--soft); user-select: text; -webkit-user-select: text; }
 dialog { width: min(640px, 92vw); max-height: 86vh; overflow-y: auto; padding: 26px; border: 0; border-radius: 24px; background: var(--panel); color: var(--ink); box-shadow: var(--lift); }
 dialog[open] { animation: rise .35s var(--ease); } dialog::backdrop { background: #0a151299; }
 dialog h2 { font-size: 26px; margin-bottom: 12px; } dialog h3 { font-size: 17px; margin: 20px 0 6px; } dialog p { color: var(--soft); margin-bottom: 8px; text-wrap: pretty; }

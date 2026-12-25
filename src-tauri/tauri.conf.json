@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Šuplík",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "cz.suplik.app",
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,
     "windows": [{ "title": "Šuplík", "width": 1280, "height": 840, "minWidth": 820, "minHeight": 560, "center": true, "dragDropEnabled": false }],
-    "security": { "csp": "default-src 'self'; img-src 'self' foto: http://foto.localhost data:; style-src 'self'; connect-src ipc: http://ipc.localhost" }
+    "security": { "csp": "default-src 'self'; img-src 'self' foto: http://foto.localhost data:; style-src 'self'; connect-src 'self' ipc: http://ipc.localhost" }
   },
   "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"], "category": "Photography", "macOS": { "minimumSystemVersion": "13.0", "signingIdentity": "-" } }
 }

@@ -10,7 +10,9 @@ use std::sync::{Arc, Condvar, Mutex};
 const SIZE: u32 = 480;
 const LARGE: u32 = 2560;
 
-type Job = Box<dyn FnOnce() + Send>;
+/// Práce dostane `true`, když na ni kvůli rychlému rolování už nedojde řada.
+type Job = Box<dyn FnOnce(bool) + Send>;
+const WAITING: usize = 300;
 /// Poslední požadavek má přednost, aby se při rolování nejdřív ukázalo to, na co se člověk právě dívá.
 pub struct Pool { queue: Mutex<Vec<Job>>, ready: Condvar }
 impl Pool {
@@ -25,14 +27,18 @@ impl Pool {
                     while q.is_empty() { q = p.ready.wait(q).unwrap() }
                     let job = q.pop().unwrap();
                     drop(q);
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)); // poškozená fotka nesmí shodit vlákno
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(false))); // poškozená fotka nesmí shodit vlákno
                 }
             });
         }
         pool
     }
-    pub fn push(&self, job: impl FnOnce() + Send + 'static) {
-        self.queue.lock().unwrap().push(Box::new(job));
+    pub fn push(&self, job: impl FnOnce(bool) + Send + 'static) {
+        let mut q = self.queue.lock().unwrap();
+        q.push(Box::new(job));
+        let old = (q.len() > WAITING).then(|| q.remove(0)); // nejstarší už bude dávno mimo obrazovku
+        drop(q);
+        if let Some(old) = old { old(true) }
         self.ready.notify_one();
     }
 }
@@ -58,6 +64,11 @@ pub struct Answer { pub status: u16, pub mime: &'static str, pub body: Vec<u8> }
 fn none() -> Answer { Answer { status: 404, mime: "text/plain", body: vec![] } }
 fn jpeg(body: Vec<u8>) -> Answer { Answer { status: 200, mime: "image/jpeg", body } }
 
+/// Odpoví vždycky, i když dekodér na poškozené fotce spadne; jinak by okno čekalo navěky.
+pub fn answer(lib: &Library, dir: &Path, path: &str, late: bool) -> Answer {
+    if late { return Answer { status: 503, ..none() } }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(lib, dir, path))).unwrap_or_else(|_| none())
+}
 /// Obslouží „/thumb/12“ a „/full/12“. Okno zná jen čísla fotek, k jiným souborům se nedostane.
 pub fn serve(lib: &Library, dir: &Path, path: &str) -> Answer {
     let mut parts = path.trim_matches('/').split('/');
