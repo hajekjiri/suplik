@@ -19,14 +19,17 @@ jobs:
             src-tauri/target
           key: win-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: win-
+      # Závislosti bez optimalizací: s nimi se testy překládaly 21 minut a samy pak běžely 3 sekundy.
       # Překlad zvlášť, aby bylo poznat, jestli se jen překládá, nebo některý test visí.
       - name: Přeložit testy
         working-directory: src-tauri
-        run: cargo test --no-run
+        shell: bash
+        run: cargo test --config 'profile.dev.package."*".opt-level=0' --no-run
       - name: Testy včetně Koše
         timeout-minutes: 5
         working-directory: src-tauri
-        run: cargo test -- --include-ignored
+        shell: bash
+        run: cargo test --config 'profile.dev.package."*".opt-level=0' -- --include-ignored
       - name: Sestavit
         working-directory: src-tauri
         run: cargo build --release --features custom-protocol
