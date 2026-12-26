@@ -3697,6 +3697,7 @@ version = "1.0.0"
 dependencies = [
  "core-foundation",
  "ed25519-dalek",
+ "flate2",
  "heifer",
  "image",
  "jpeg-decoder",

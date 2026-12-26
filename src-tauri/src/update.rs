@@ -36,10 +36,12 @@ fn base() -> String {
     if let Ok(u) = std::env::var("SUPLIK_RELEASES_URL") { return u }
     RELEASES.into()
 }
+/// Certificates are checked by the system, so company networks with their own authority work too.
+pub fn tls() -> ureq::tls::TlsConfig { ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build() }
 fn get(url: &str) -> Result<ureq::Body, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(!cfg!(debug_assertions)).user_agent("Suplik")
-        .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
+        .tls_config(tls())
         .timeout_connect(Some(Duration::from_secs(15))).timeout_recv_response(Some(Duration::from_secs(20))).timeout_global(Some(Duration::from_secs(1800)))
         .build().into();
     Ok(agent.get(url).call().map_err(|e| format!("{url}: {e}"))?.into_body())

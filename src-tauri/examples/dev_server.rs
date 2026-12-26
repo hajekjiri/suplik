@@ -2,7 +2,8 @@
 //! SUPLIK_DATA=/path [SUPLIK_PORT=4173] cargo run --example dev_server -- /dir/with/photos
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use suplik::{api, thumbs};
+use std::sync::Arc;
+use suplik::{api, streets::Streets, thumbs};
 use tiny_http::{Header, Response, Server};
 
 fn main() {
@@ -13,8 +14,21 @@ fn main() {
     lib.start();
     let pool = thumbs::Pool::start();
     thumbs::prepare(lib.clone(), data.join("thumbs"));
+    // SUPLIK_STREETS=http://127.0.0.1:… replaces the real map source.
+    let streets = Arc::new(match std::env::var("SUPLIK_STREETS") { Ok(s) => Streets::with(data.join("streets"), &s, 200 << 20), Err(_) => Streets::new(data.join("streets")) });
     let server = Server::http(format!("127.0.0.1:{}", std::env::var("SUPLIK_PORT").unwrap_or("4173".into()))).unwrap();
     for mut req in server.incoming_requests() {
+        if req.url() == "/call/tile" {
+            let streets = streets.clone();
+            std::thread::spawn(move || {
+                let args: Value = serde_json::from_reader(req.as_reader()).unwrap_or_default();
+                let r = serde_json::from_value(args["at"].clone()).map_err(|e| e.to_string()).and_then(|t| streets.tile(t));
+                let (status, body) = match r { Ok(b) => (200, b), Err(e) => (500, e.into_bytes()) };
+                let _ = req.respond(Response::from_data(body).with_status_code(status));
+            });
+            continue;
+        }
+        let streets = streets.clone();
         let (lib, dir, ui, pick) = (lib.clone(), data.join("thumbs"), ui.clone(), pick.clone());
         pool.push(move |late| {
             let url = req.url().split('?').next().unwrap().to_string();
@@ -26,7 +40,8 @@ fn main() {
                 let r = match cmd {
                     // Even the “whole computer” button stays inside the given folder during development.
                     "pick_folder" | "whole" => api::call(&lib, "add_folder", json!({ "path": pick })).map(|_| json!(true)),
-                    "reveal" | "download_page" | "update_install" => Ok(Value::Null),
+                    "streets" => { streets.want(serde_json::from_value(args["tiles"].clone()).unwrap_or_default()); Ok(Value::Null) }
+                    "map_source" | "reveal" | "download_page" | "update_install" => Ok(Value::Null),
                     _ => api::call(&lib, cmd, args),
                 };
                 match r { Ok(v) => (200, "application/json", v.to_string().into_bytes()), Err(e) => (500, "text/plain", e.into_bytes()) }

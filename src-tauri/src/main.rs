@@ -1,11 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use serde_json::{Value, json};
 use std::sync::Arc;
-use suplik::{api, library::Library, thumbs, update};
+use suplik::{api, library::Library, streets::{Streets, Tile}, thumbs, update};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-struct App { lib: Arc<Library>, pool: Arc<thumbs::Pool>, thumbs: std::path::PathBuf }
+struct App { lib: Arc<Library>, pool: Arc<thumbs::Pool>, thumbs: std::path::PathBuf, streets: Arc<Streets> }
 
 #[tauri::command(async)]
 fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Result<Value, String> {
@@ -28,12 +28,24 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
             app.exit(0);
             Ok(Value::Null)
         }
+        "map_source" => {
+            tauri_plugin_opener::open_url(suplik::streets::credit(args["id"].as_i64()), None::<&str>).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "streets" => { state.streets.want(serde_json::from_value(args["tiles"].clone()).map_err(|e| e.to_string())?); Ok(Value::Null) }
         "download_page" => {
             tauri_plugin_opener::open_url(update::PAGE, None::<&str>).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
         _ => api::call(&state.lib, &cmd, args),
     }
+}
+
+/// One tile of the close-up map as bytes. Waiting for the network has its own threads, so it holds up nothing else.
+#[tauri::command]
+async fn tile(state: State<'_, App>, at: Tile) -> Result<tauri::ipc::Response, String> {
+    let streets = state.streets.clone();
+    tauri::async_runtime::spawn_blocking(move || streets.tile(at)).await.map_err(|e| e.to_string())?.map(tauri::ipc::Response::new)
 }
 
 fn main() {
@@ -77,10 +89,10 @@ fn main() {
             // Once the new version has kept running, the previous one is no longer needed.
             std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(10)); update::clean() });
             thumbs::prepare(lib.clone(), data.join("thumbs"));
-            app.manage(App { lib, pool: thumbs::Pool::start(), thumbs: data.join("thumbs") });
+            app.manage(App { lib, pool: thumbs::Pool::start(), thumbs: data.join("thumbs"), streets: Arc::new(Streets::new(data.join("streets"))) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![call])
+        .invoke_handler(tauri::generate_handler![call, tile])
         .run(tauri::generate_context!())
         .expect("failed to start Šuplík");
 }

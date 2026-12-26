@@ -27,6 +27,7 @@ notify = "9"
 rayon = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+flate2 = "1"
 heifer = { version = "1.10", default-features = false, features = ["heic", "avif"] }
 jpeg-decoder = { version = "0.3", default-features = false }
 kamadak-exif = "0.6"
