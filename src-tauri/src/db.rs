@@ -1,7 +1,7 @@
 //! Database: cache of found photos, and tags. The photos themselves are never written to.
 use crate::meta::{self, Meta};
 use crate::rules::{Rules, fold, nfc};
-use rusqlite::{Connection, OptionalExtension, Result, Row, params, params_from_iter, types::Value as Sql};
+use rusqlite::{Connection, OptionalExtension, Result, Row, TransactionBehavior, params, params_from_iter, types::Value as Sql};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,19 +26,28 @@ CREATE TABLE IF NOT EXISTS dismissed(
   photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE, key TEXT NOT NULL, PRIMARY KEY(photo_id, key)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
+/// Added after 1.0.0. `gps` says the position was already looked for, so photos without one are not read again and again.
+const POSITION: &str = "ALTER TABLE photos ADD COLUMN lat REAL; ALTER TABLE photos ADD COLUMN lon REAL; ALTER TABLE photos ADD COLUMN gps INTEGER NOT NULL DEFAULT 0;";
 /// A suggestion the user has neither accepted nor dismissed yet.
 const OPEN: &str = "NOT EXISTS(SELECT 1 FROM photo_tags x JOIN tags t ON t.id=x.tag_id WHERE x.photo_id=s.photo_id AND t.key=s.key)
   AND NOT EXISTS(SELECT 1 FROM dismissed d WHERE d.photo_id=s.photo_id AND d.key=s.key)";
 
 pub struct Rec { pub path: String, pub size: i64, pub mtime: i64, pub offline: bool, pub meta: Option<Meta> }
 #[derive(Clone)]
-pub struct Known { pub id: i64, pub path: String, pub size: i64, pub mtime: i64, pub offline: bool, pub missing: bool }
+pub struct Known { pub id: i64, pub path: String, pub size: i64, pub mtime: i64, pub offline: bool, pub missing: bool, pub gps: bool }
 #[derive(Clone)]
 pub struct FileRow { pub path: String, pub v: String, pub offline: bool, pub thumb_v: String }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct Filter { pub tags: Vec<i64>, pub suggestion: String, pub untagged: bool, pub text: String }
+pub struct Filter {
+    pub tags: Vec<i64>, pub suggestion: String, pub untagged: bool, pub text: String,
+    /// Boxes [west, south, east, north] on the map; the photo lies in at least one. West greater than east crosses the 180° meridian.
+    pub area: Vec<[f64; 4]>,
+}
+/// Photos with a position, newest first: id, latitude, longitude and index into `places`.
+#[derive(Serialize)]
+pub struct Map { places: Vec<String>, photos: Vec<(i64, f64, f64, usize)> }
 #[derive(Serialize)]
 pub struct Named { pub id: i64, pub name: String, pub n: i64 }
 #[derive(Serialize)]
@@ -66,16 +75,19 @@ fn clean(name: &str) -> String {
     nfc(name).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect()
 }
 fn known(r: &Row) -> Result<Known> {
-    Ok(Known { id: r.get(0)?, path: r.get(1)?, size: r.get(2)?, mtime: r.get(3)?, offline: r.get(4)?, missing: r.get(5)? })
+    Ok(Known { id: r.get(0)?, path: r.get(1)?, size: r.get(2)?, mtime: r.get(3)?, offline: r.get(4)?, missing: r.get(5)?, gps: r.get(6)? })
 }
-const KNOWN: &str = "id,path,size,mtime,offline,missing";
+const KNOWN: &str = "id,path,size,mtime,offline,missing,gps";
 
 impl Db {
     pub fn open(file: &Path, rules: Rules) -> Result<Self> {
-        let con = Connection::open(file)?;
+        let mut con = Connection::open(file)?;
         con.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
         con.execute_batch(SCHEMA)?;
         con.execute_batch(crate::duplicates::SCHEMA)?;
+        let tx = con.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !tx.prepare("SELECT 1 FROM pragma_table_info('photos') WHERE name='gps'")?.exists([])? { tx.execute_batch(POSITION)? }
+        tx.commit()?;
         con.set_prepared_statement_cache_capacity(64);
         Ok(Self { con, rules, undo: vec![] })
     }
@@ -108,7 +120,7 @@ impl Db {
     // ---- file cache ----
     pub fn known(&self) -> Result<HashMap<String, Known>> {
         let mut st = self.con.prepare(&format!("SELECT {KNOWN},key FROM photos"))?;
-        st.query_map([], |r| Ok((r.get(6)?, known(r)?)))?.collect()
+        st.query_map([], |r| Ok((r.get(7)?, known(r)?)))?.collect()
     }
     pub fn apply(&mut self, recs: &[Rec]) -> Result<Vec<i64>> {
         self.tx(|db| recs.iter().map(|r| db.apply_one(r)).collect())
@@ -125,25 +137,25 @@ impl Db {
             }
             row = Some(moved);
         }
-        // Cloud-only files are not read; if unchanged, what we learned earlier still holds.
-        let meta = match (&f.meta, &row) {
-            (Some(m), _) => m.clone(),
+        // Cloud-only files are not read and others may be locked; if unchanged, what we learned earlier still holds.
+        let (meta, gps) = match (&f.meta, &row) {
+            (Some(m), _) => (m.clone(), true),
             (None, Some(r)) if r.size == f.size && r.mtime == f.mtime =>
-                self.con.query_row("SELECT taken, place FROM photos WHERE id=?", [r.id], |r| Ok(Meta { taken: r.get(0)?, place: r.get(1)? }))?,
-            _ => Meta::default(),
+                self.con.query_row("SELECT taken, place, lat, lon FROM photos WHERE id=?", [r.id], |x| Ok((Meta { taken: x.get(0)?, place: x.get(1)?, at: x.get::<_, Option<f64>>(2)?.zip(x.get(3)?) }, r.gps)))?,
+            _ => (Meta::default(), false),
         };
         let name = nfc(self.rules.name(&f.path));
         let month = meta.taken.map(meta::month_label).unwrap_or_default();
         let search = fold(&format!("{} {} {}", f.path, meta.place, month));
         let sort = meta.taken.unwrap_or(f.mtime.div_euclid(1_000_000_000));
-        let p = params![f.path, key, name, search, f.size, f.mtime, f.offline, meta.taken, meta.place, sort, row.as_ref().map(|r| r.id)];
+        let p = params![f.path, key, name, search, f.size, f.mtime, f.offline, meta.taken, meta.place, sort, row.as_ref().map(|r| r.id), meta.at.map(|a| a.0), meta.at.map(|a| a.1), gps];
         let id = match &row {
             Some(r) => {
-                self.con.prepare_cached("UPDATE photos SET path=?1,key=?2,name=?3,search=?4,size=?5,mtime=?6,offline=?7,taken=?8,place=?9,sort=?10,missing=0 WHERE id=?11")?.execute(p)?;
+                self.con.prepare_cached("UPDATE photos SET path=?1,key=?2,name=?3,search=?4,size=?5,mtime=?6,offline=?7,taken=?8,place=?9,sort=?10,lat=?12,lon=?13,gps=?14,missing=0 WHERE id=?11")?.execute(p)?;
                 r.id
             }
             None => {
-                self.con.prepare_cached("INSERT INTO photos(path,key,name,search,size,mtime,offline,taken,place,sort,id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?.execute(p)?;
+                self.con.prepare_cached("INSERT INTO photos(path,key,name,search,size,mtime,offline,taken,place,sort,id,lat,lon,gps) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)")?.execute(p)?;
                 self.con.last_insert_rowid()
             }
         };
@@ -192,9 +204,9 @@ impl Db {
     }
 
     // ---- reading ----
-    /// Photo ids from the newest, each with its year and month for the headings.
-    pub fn list(&self, f: &Filter) -> Result<Vec<(i64, i64)>> {
-        let mut sql = "SELECT p.id, p.sort FROM photos p WHERE p.missing=0".to_string();
+    /// Condition and order for the photos that match the filter, newest first.
+    fn matching(f: &Filter) -> (String, Vec<Sql>) {
+        let mut sql = "p.missing=0".to_string();
         let mut args: Vec<Sql> = vec![];
         for t in &f.tags {
             sql += " AND EXISTS(SELECT 1 FROM photo_tags x WHERE x.photo_id=p.id AND x.tag_id=?)";
@@ -209,8 +221,31 @@ impl Db {
             sql += " AND (instr(p.search,?)>0 OR EXISTS(SELECT 1 FROM photo_tags x JOIN tags t ON t.id=x.tag_id WHERE x.photo_id=p.id AND instr(t.key,?)>0))";
             args.extend([w.to_string().into(), w.to_string().into()]);
         }
-        sql += " ORDER BY p.sort DESC, p.id";
-        self.con.prepare(&sql)?.query_map(params_from_iter(args), |r| Ok((r.get(0)?, meta::year_month(r.get(1)?))))?.collect()
+        if !f.area.is_empty() {
+            let boxes = f.area.iter().map(|&[w, s, e, n]| {
+                args.extend([s, n, w, e].map(Sql::from));
+                format!("p.lat>=? AND p.lat<? AND (p.lon>=? {} p.lon<?)", if w <= e { "AND" } else { "OR" })
+            }).collect::<Vec<_>>();
+            sql += &format!(" AND ({})", boxes.join(" OR "));
+        }
+        (sql + " ORDER BY p.sort DESC, p.id", args)
+    }
+    /// Photo ids, each with its year and month for the headings.
+    pub fn list(&self, f: &Filter) -> Result<Vec<(i64, i64)>> {
+        let (matching, args) = Self::matching(f);
+        self.con.prepare(&format!("SELECT p.id, p.sort FROM photos p WHERE {matching}"))?.query_map(params_from_iter(args), |r| Ok((r.get(0)?, meta::year_month(r.get(1)?))))?.collect()
+    }
+    pub fn map(&self, f: &Filter) -> Result<Map> {
+        let (matching, args) = Self::matching(f);
+        let mut st = self.con.prepare(&format!("SELECT p.id, p.lat, p.lon, p.place FROM photos p WHERE p.lat IS NOT NULL AND {matching}"))?;
+        let (mut index, mut rows) = (HashMap::new(), st.query(params_from_iter(args))?);
+        let mut map = Map { places: vec![], photos: vec![] };
+        while let Some(r) = rows.next()? {
+            let place: String = r.get(3)?;
+            let at = *index.entry(place).or_insert_with_key(|p| { map.places.push(p.clone()); map.places.len() - 1 });
+            map.photos.push((r.get(0)?, r.get(1)?, r.get(2)?, at));
+        }
+        Ok(map)
     }
     pub fn details(&self, ids: &[i64]) -> Result<Vec<Detail>> {
         ids.iter().filter_map(|id| self.detail(*id).optional().transpose()).collect()

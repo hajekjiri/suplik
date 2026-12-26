@@ -1,5 +1,6 @@
 import { $, call, closeDialog, fold, foto, h, icon, monthName, num, openDialog, photosN, plural, toast } from './lib.js'
 import { startGuide, startTour } from './guide.js'
+import { focusMap, openMap, setMap } from './map.js'
 import * as update from './update.js'
 import { copiesNote, drawDuplicates, focusDuplicate, showDuplicates } from './duplicates.js'
 
@@ -7,7 +8,9 @@ const KINDS = [['folder', 'Podle složek'], ['pin', 'Podle místa'], ['calendar'
 const KIND_ICON = ['folder', 'pin', 'calendar']
 const cmdKey = e => e.metaKey || e.ctrlKey
 let state, items = [], rows = [], cols = 1, cell = 200, rev = 0, last = 0
-let filter = { tags: [], suggestion: '', untagged: false, text: '', duplicates: false }
+// `area` are boxes on the map, `near` is their name for the heading.
+const NOTHING = { tags: [], suggestion: '', untagged: false, text: '', area: [], near: null, duplicates: false }
+let filter = { ...NOTHING }, mode = 'grid'
 const selected = new Set()
 let anchor = -1, focusAt = -1
 let details = new Map(), tiles = new Map(), waiting = new Set()
@@ -23,14 +26,18 @@ function refresh() {
   running = (async () => {
     do {
       again = false
-      const [s, l] = await Promise.all([call('state'), filter.duplicates ? [] : call('list', { filter })])
+      const f = filter, inMap = mode === 'map'
+      const [s, l, m] = await Promise.all([call('state'), f.duplicates ? [] : call('list', { filter }), inMap && call('map', { filter })])
+      if (f !== filter || inMap !== (mode === 'map')) { again = true; continue }
       state = s; items = l; last = Date.now()
       if (filter.tags.some(t => !s.overview.tags.some(x => x.id === t))) { filter.tags = []; again = true; continue }
       const alive = new Set(l.map(r => r[0]))
       for (const id of selected) if (!alive.has(id)) selected.delete(id)
       details = new Map(); waiting = new Set()
-      await showDuplicates(filter.duplicates, s.copies, refresh)
+      $('mode').hidden = f.duplicates // duplicates have no map
+      await showDuplicates(f.duplicates, s.copies, refresh)
       layout(); drawSide(); drawHeading(); drawSelection()
+      if (inMap) drawMap(m)
     } while (again)
   })().finally(() => { running = null })
   return running
@@ -41,17 +48,40 @@ async function poll() {
     const g = p.progress
     $('status').classList.toggle('up', g.scanning && $('guide').hidden)
     if (g.scanning) $('status').replaceChildren(h('b', g.found ? `Nalezeno: ${photosN(g.found)}` : 'Hledám fotky…'), h('small', g.folder))
+    if (scanning !== g.scanning) { scanning = g.scanning; if (mode === 'map') rev = 0 }
     if (p.rev !== rev && (!g.scanning || Date.now() - last > 1500)) { rev = p.rev; await refresh() }
   } catch (e) { console.error(e) }
   setTimeout(poll, 600)
 }
 function setFilter(f) {
-  filter = { tags: [], suggestion: '', untagged: false, text: '', duplicates: false, ...f }
+  if (f.duplicates && mode === 'map') return setMode('grid', f)
+  filter = { ...NOTHING, ...f }
   if (!filter.text) $('search').value = ''
   selected.clear(); anchor = focusAt = -1
   $('scroller').scrollTop = 0
   return refresh()
 }
+
+// ---------- photos or the map ----------
+let scanning = false
+function setMode(to, f = { ...filter, area: [], near: null }) {
+  mode = to
+  const map = to === 'map'
+  $('wall').hidden = map; $('map').hidden = !map; document.body.classList.toggle('mapping', map)
+  $('as-grid').setAttribute('aria-pressed', String(!map)); $('as-map').setAttribute('aria-pressed', String(map))
+  if (map) openMap()
+  return setFilter(f)
+}
+const toMap = guard(async () => { await setMode('map'); focusMap() })
+function drawMap(m) {
+  const { tags, suggestion, untagged, text } = filter, narrowed = !!(tags.length || suggestion || untagged || text)
+  setMap(m, { total: items.length, key: JSON.stringify([tags, suggestion, untagged, text]), narrowed, scanning }, {
+    all: () => setFilter({}), grid: () => setMode('grid'),
+    area: (area, near) => setMode('grid', { ...filter, area, near }),
+    photo: id => openViewer(0, [id])
+  })
+}
+const place = ({ name, others }) => !name ? 'Fotky z vybraného místa' : others ? `Fotky: ${name} a další místa` : `Fotky z okolí: ${name}`
 
 // ---------- sidebar ----------
 function drawer(cls, ic, name, n, on, click) {
@@ -59,7 +89,7 @@ function drawer(cls, ic, name, n, on, click) {
 }
 function drawSide() {
   const o = state.overview, top = $('side').scrollTop
-  const none = !filter.tags.length && !filter.suggestion && !filter.untagged && !filter.duplicates
+  const none = !filter.area.length && !filter.tags.length && !filter.suggestion && !filter.untagged && !filter.duplicates
   const kids = [
     ...updateCard(),
     drawer('', 'photos', 'Všechny fotky', o.total, none && !filter.text, () => setFilter({})),
@@ -144,33 +174,41 @@ const allIds = () => items.map(r => r[0])
 function drawHeading() {
   if (filter.duplicates) { $('empty').hidden = true; return drawDuplicates(state.copies.busy) }
   const o = state.overview, kids = []
-  const count = h('span.count', photosN(items.length))
+  const area = filter.area.length > 0
+  // In an area the heading names the place, and what else narrows the photos goes next to their number.
+  const also = area && (filter.tags.length ? ' se štítkem ' + filter.tags.map(id => o.tags.find(t => t.id === id).name).join(' + ') : filter.untagged ? ' bez štítku' : filter.text ? `, hledání: ${filter.text}` : '')
+  const count = h('span.count', photosN(items.length) + (also || ''), area && filter.suggestion ? ` · ${place(filter.near)}` : null)
+  const every = items.length > 0 && !filter.suggestion && mode === 'grid' && h('button.plain', { onclick: () => { allIds().forEach(i => selected.add(i)); selectionChanged() } }, 'Vybrat vše')
+  if (area) kids.push(h('button.second', { onclick: toMap }, icon('back'), 'Zpět na mapu'), h('i.break'))
   if (filter.suggestion) {
     const s = o.suggestions.find(s => s.key === filter.suggestion)
-    const name = s?.name ?? ''
-    if (!s) return void setFilter({})
+    const name = s?.name ?? '', rest = { area: filter.area, near: filter.near }
+    if (!s) return void setFilter(rest)
     kids.push(h('h2', `Patří sem štítek „${name}“?`), count,
-      h('button.primary', { onclick: guard(async () => { tagged(await call('accept', { ids: allIds(), key: s.key })); await setFilter({}) }) }, icon('check'), items.length === 1 ? 'Ano, přidat' : `Ano, přidat všem (${num(items.length)})`),
-      h('button.second', { onclick: guard(async () => { const r = await call('dismiss', { ids: allIds(), key: s.key }); toast(`Návrh „${r.name}“ už se nebude ukazovat.`, undo); await setFilter({}) }) }, 'Ne, nenabízet'))
-  } else if (filter.tags.length) {
+      h('button.primary', { onclick: guard(async () => { tagged(await call('accept', { ids: allIds(), key: s.key })); await setFilter(rest) }) }, icon('check'), items.length === 1 ? 'Ano, přidat' : `Ano, přidat všem (${num(items.length)})`),
+      h('button.second', { onclick: guard(async () => { const r = await call('dismiss', { ids: allIds(), key: s.key }); toast(`Návrh „${r.name}“ už se nebude ukazovat.`, undo); await setFilter(rest) }) }, 'Ne, nenabízet'))
+  } else if (area) kids.push(h('h2', place(filter.near)), count)
+  else if (filter.tags.length) {
     const tags = filter.tags.map(id => o.tags.find(t => t.id === id))
     kids.push(h('h2', tags.map(t => t.name).join(' + ')), count)
     if (tags.length === 1) kids.push(h('button.plain', { onclick: () => renameTag(tags[0]) }, 'Přejmenovat'), h('button.plain.danger', { onclick: () => deleteTag(tags[0]) }, 'Smazat štítek'))
   } else kids.push(h('h2', filter.text ? `Hledání: ${filter.text}` : filter.untagged ? 'Fotky bez štítku' : 'Všechny fotky'), count)
-  if (items.length && !filter.suggestion) kids.push(h('button.plain', { onclick: () => { allIds().forEach(i => selected.add(i)); selectionChanged() } }, 'Vybrat vše'))
-  $('heading').replaceChildren(...kids)
+  if (every) kids.push(every)
+  $('heading').replaceChildren(...kids); $('heading').classList.toggle('area', area)
 
   const e = $('empty')
   e.hidden = items.length > 0
   if (items.length) return
   const logo = h('img', { src: 'logo.svg', alt: '' })
-  if (o.total) e.replaceChildren(logo, h('h3', filter.untagged ? 'Všechny fotky mají štítek' : 'Nic jsem nenašel'), h('p', filter.text ? 'Zkuste kratší slovo nebo jen jeho začátek.' : 'Tady zatím žádná fotka není.'), h('button.primary', { onclick: () => setFilter({}) }, 'Ukázat všechny fotky'))
+  if (area) e.replaceChildren(logo, h('h3', 'Tady už žádná fotka není'), h('button.primary', { onclick: toMap }, 'Zpět na mapu'))
+  else if (o.total) e.replaceChildren(logo, h('h3', filter.untagged ? 'Všechny fotky mají štítek' : 'Nic jsem nenašel'), h('p', filter.text ? 'Zkuste kratší slovo nebo jen jeho začátek.' : 'Tady zatím žádná fotka není.'), h('button.primary', { onclick: () => setFilter({}) }, 'Ukázat všechny fotky'))
   else e.replaceChildren(logo, h('h3', 'Šuplík je zatím prázdný'), h('p', 'Vyberte, kde mám fotky hledat. Najdou se samy a budou se samy doplňovat.'), h('button.primary', { onclick: settings }, icon('folder'), 'Vybrat, kde hledat'))
 }
 
 // ---------- grid (only what is visible gets drawn) ----------
 const GAP = 12, HEAD = 56, PAD = 18 + 74 // left margin, and room for the timeline on the right
 function layout() {
+  if (mode === 'map') return
   const width = $('scroller').clientWidth - PAD, want = Number($('size').value)
   cols = Math.max(1, Math.floor((width + GAP) / (want + GAP)))
   cell = (width - GAP * (cols - 1)) / cols
@@ -341,8 +379,8 @@ function transition(from, change) {
   t.ready.catch(() => {})
 }
 const viewerPhoto = () => viewer.ids[viewer.at]
-function openViewer(i) {
-  const ids = allIds(), tile = tiles.get(ids[i])
+function openViewer(i, ids = allIds()) {
+  const tile = mode === 'grid' && tiles.get(ids[i])
   const stage = h('div', { id: 'stage' }), info = h('div', { id: 'info' })
   const panel = tagPanel(() => [viewerPhoto()], name => {
     if (!name) return
@@ -364,7 +402,7 @@ async function showPhoto(morph) {
   const btn = (bid, ic, label, to) => h('button.round', { id: bid, 'aria-label': label, title: label, disabled: to < 0 || to >= ids.length, onclick: () => move(to - at) }, icon(ic))
   const thumb = h('img', { alt: '' })
   if (morph) thumb.style.viewTransitionName = 'foto'
-  stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), 'Zpět na fotky'), btn('prev', 'left', 'Předchozí fotka', at - 1), btn('next', 'right', 'Další fotka', at + 1))
+  stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), mode === 'map' ? 'Zpět na mapu' : 'Zpět na fotky'), btn('prev', 'left', 'Předchozí fotka', at - 1), btn('next', 'right', 'Další fotka', at + 1))
   const known = details.get(id)
   if (known) thumb.src = foto('thumb', id, known.v)
   panel.update()
@@ -398,9 +436,9 @@ function move(by) {
 }
 function closeViewer() {
   const id = viewerPhoto(), i = items.findIndex(r => r[0] === id)
-  if (i >= 0) reveal(i)
-  const img = viewer.stage.querySelector('img'), tile = tiles.get(id)
-  transition(img, () => { $('viewer').hidden = true; document.body.classList.remove('viewing'); $('viewer').replaceChildren(); viewer = null; if (tile) { tile.firstChild.style.viewTransitionName = 'foto'; tile.focus({ preventScroll: true }) } })
+  if (i >= 0 && mode === 'grid') reveal(i)
+  const img = viewer.stage.querySelector('img'), tile = mode === 'grid' && tiles.get(id)
+  transition(img, () => { $('viewer').hidden = true; document.body.classList.remove('viewing'); $('viewer').replaceChildren(); viewer = null; if (tile) { tile.firstChild.style.viewTransitionName = 'foto'; tile.focus({ preventScroll: true }) } else if (mode === 'map') focusMap() })
 }
 function reveal(i) {
   const r = rows.find(r => i >= r.from && i < r.to), s = $('scroller')
@@ -545,11 +583,12 @@ function help() {
   const key = state.mac ? '⌘' : 'Ctrl'
   openDialog(h('h2', 'Nápověda'),
     h('button.primary.replay', { onclick: () => { closeDialog(); guide(true) } }, icon('play'), 'Pustit průvodce znovu'),
-    h('button.second.replay', { onclick: () => { closeDialog(); setFilter({}).then(startTour) } }, icon('search'), 'Ukázat, kde co je'),
+    h('button.second.replay', { onclick: () => { closeDialog(); setMode('grid', {}).then(startTour) } }, icon('search'), 'Ukázat, kde co je'),
     q('Jak přidám štítek?', 'Klikněte na fotku, vpravo napište slovo a stiskněte Přidat.', 'Když chcete popsat víc fotek najednou, najeďte na ně a klikněte na kolečko v rohu. Dole se objeví lišta, kde štítek přidáte všem.', 'Celou řadu fotek označíte rychle: označte první, podržte Shift a klikněte na poslední.'),
     q('Jak smažu fotku?', 'Otevřete ji a vpravo dole klikněte na Smazat fotku. Víc fotek najednou nejdřív označte a pak klikněte na Smazat v dolní liště.', 'Fotky se přesunou do Koše v počítači. Když je z něj obnovíte, vrátí se do Šuplíku i se štítky.'),
     q('Co jsou duplicitní fotky?', 'Fotky, které máte v počítači víckrát a jsou úplně stejné. Najdu je sám a ukážu je vlevo pod položkou Duplicitní fotky.', 'U každé vyberu, která kopie zůstane, a ostatní jedním tlačítkem přesunete do Koše. Jedna zůstane vždycky a převezme i jejich štítky.', 'Kopie na jiném disku nebo v cloudu, třeba na OneDrivu, bývá záloha, proto ji ke smazání sám nenavrhuji.'),
     q('Jak se dostanu ke starým fotkám?', 'Vpravo je časová osa s roky. Klikněte na rok nebo po ní táhněte myší.'),
+    q('Kde jsou fotky na mapě?', 'Nahoře přepněte z Fotky na Mapa. Kde mapa svítí nejvíc, tam je nejvíc fotek. Přibližte ji kolečkem myši nebo tlačítkem plus a místo světla uvidíte náhledy.', 'Když na místo kliknete, ukážu fotky odtud. Tlačítkem Zpět na mapu se vrátíte tam, kde jste byli.', 'Na mapě jsou jen fotky, které mají uloženou polohu. Ukládá ji hlavně telefon. Fotky uložené jen v cloudu se na mapě objeví, až budou v počítači.', 'Mapa je součástí Šuplíku a funguje bez internetu, takže se nikdo nedozví, kde fotíte.'),
     q('Co jsou čárkované návrhy?', 'Štítky, které by se mohly hodit: název složky, místo a měsíc pořízení. Dokud návrh nepotvrdíte, nic se nepřidá.'),
     q('Stane se něco s mými fotkami?', 'Bez vás ne. Šuplík je neupravuje ani nikam neposílá a do Koše dá jen to, co sami smažete. Štítky si ukládá zvlášť, takže je v jiných programech neuvidíte.'),
     q('Fotka se tu neukazuje', 'Podívejte se tlačítkem Složky, jestli její složku prohledávám. Obrázky menší než 20 kB vynechávám, aby se sem nepletly ikonky.'),
@@ -559,17 +598,19 @@ function help() {
     h('h3', 'Verze'),
     h('div.item', h('span', `Šuplík ${state.version}`), h('button.plain', { onclick: checkNow }, 'Zjistit novou verzi')),
     h('label.item', h('input', { type: 'checkbox', checked: update.enabled(), onchange: e => { update.setEnabled(e.target.checked); drawSide(); autoUpdate() } }), h('span', 'Jednou denně se podívat na GitHub, jestli nevyšla nová verze. O vás ani o fotkách se nic neposílá.')),
-    h('p', h('small', `Názvy míst: GeoNames.org, licence CC BY 4.0.`), ' ', h('button.more', { onclick: licences }, 'Licence')),
+    h('p', h('small', `Názvy míst: GeoNames.org, licence CC BY 4.0. Mapa: Natural Earth.`), ' ', h('button.more', { onclick: licences }, 'Licence')),
     foot(h('button.second', { onclick: closeDialog }, 'Zavřít')))
 }
 const licences = guard(async () => { openDialog(h('h2', 'Licence'), h('pre', await (await fetch('licenses.txt')).text()), foot(h('button.primary', { onclick: help }, 'Zpět'))); $('dialog').scrollTop = 0 })
 function guide(replay) {
-  startGuide(async tour => { await setFilter({}); if (tour) requestAnimationFrame(() => startTour()) }, replay)
+  startGuide(async tour => { await setMode('grid', {}); if (tour) requestAnimationFrame(() => startTour()) }, replay)
 }
 
 // ---------- controls ----------
 $('open-settings').onclick = settings
 $('open-help').onclick = help
+$('as-map').onclick = () => { if (mode !== 'map') toMap() }
+$('as-grid').onclick = () => { if (mode === 'map') setMode('grid') }
 $('dialog').onclick = e => { if (e.target === $('dialog') && !installing) closeDialog() }
 $('dialog').oncancel = e => { if (installing) e.preventDefault() }
 let typing
@@ -590,19 +631,21 @@ addEventListener('keydown', e => {
     const k = e.key.toLowerCase()
     if (k === 'f' && !viewer) { e.preventDefault(); $('search').select() }
     else if (k === 'z' && !inInput) { e.preventDefault(); undo() }
-    else if (k === 'a' && !inInput && !viewer) { e.preventDefault(); allIds().forEach(i => selected.add(i)); selectionChanged() }
+    else if (k === 'a' && !inInput && !viewer && mode === 'grid') { e.preventDefault(); allIds().forEach(i => selected.add(i)); selectionChanged() }
     return
   }
   if (e.key === 'Escape') {
     if (inInput && e.target.value) { e.target.value = ''; e.target.dispatchEvent(new Event('input')) }
     else if (viewer) closeViewer()
     else if (selected.size) { selected.clear(); selectionChanged() }
+    else if (filter.area.length) toMap()
     return
   }
   if (inInput && !(viewer && !e.target.value && e.key.startsWith('Arrow'))) return
   if (panel && /^[1-9]$/.test(e.key)) { const n = panel.quickNames[e.key - 1]; if (n) panel.add(n); return }
   if (panel && e.key.toLowerCase() === 't') { e.preventDefault(); panel.input.focus(); return }
   if ((e.key === 'Delete' || e.key === 'Backspace') && (viewer || selected.size)) { e.preventDefault(); askTrash(viewer ? [viewerPhoto()] : [...selected]); return }
+  if (!viewer && mode === 'map') return
   if (!viewer && (e.key === 'PageDown' || e.key === 'PageUp')) { e.preventDefault(); $('scroller').scrollTop += (e.key === 'PageDown' ? 0.9 : -0.9) * $('scroller').clientHeight; return }
   const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key]
   if (viewer) { if (step && Math.abs(step) === 1) { e.preventDefault(); move(step) } return }

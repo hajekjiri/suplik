@@ -2,14 +2,14 @@
 use crate::db::Filter;
 use crate::duplicates::Plan;
 use crate::library::Library;
-use crate::update;
+use crate::{places, update};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct Args { ids: Vec<i64>, id: i64, name: String, key: String, path: String, filter: Filter, n: i64, groups: Vec<Plan> }
+pub struct Args { ids: Vec<i64>, id: i64, name: String, key: String, path: String, filter: Filter, area: [f64; 4], n: i64, groups: Vec<Plan> }
 
 pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
     let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
@@ -26,6 +26,8 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
             }))
         }
         "list" => read!(lib.ui().list(&a.filter)),
+        "map" => read!(lib.ui().map(&a.filter)),
+        "towns" => Ok(json!(places::towns(a.area, a.n.clamp(0, 500) as usize))),
         "details" => read!(lib.ui().details(&a.ids[..a.ids.len().min(500)])),
         "summary" => read!(lib.ui().summary(&a.ids)),
         "add_tag" => write!(lib.db().add_tag(&a.ids, &a.name)),
