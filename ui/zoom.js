@@ -19,8 +19,11 @@ export function inside(s, view, pic, ratio) {
   const shift = (v, side, room) => { const max = Math.max(0, (side * z - room) / 2); return max && clamp(v, -max, max) }
   return { z, x: shift(s.x, fit.w, view.w), y: shift(s.y, fit.h, view.h) }
 }
-/** Changes the zoom so that the place under the point stays under it. */
-export const around = (s, z, at) => ({ z, x: at.x - (at.x - s.x) * z / s.z, y: at.y - (at.y - s.y) * z / s.z })
+/** Changes the zoom so that the place under the point stays under it. At the end of the range nothing moves. */
+export function around(s, z, at, max = Infinity) {
+  z = clamp(z, 1, max)
+  return { z, x: at.x - (at.x - s.x) * z / s.z, y: at.y - (at.y - s.y) * z / s.z }
+}
 
 /** The visible part of the photo as fractions of its sides. */
 export function seen(s, view, pic) {
@@ -98,7 +101,7 @@ export function zoomable(stage) {
     if (minus.disabled && focused === minus) plus.focus()
     else if (plus.disabled && focused === plus) minus.focus()
   }
-  const zoomTo = (z, at = { x: 0, y: 0 }, glide) => set(around(s, z, at), glide)
+  const zoomTo = (z, at = { x: 0, y: 0 }, glide) => { const size = sizes(); if (size) set(around(s, z, at, most(...size)), glide) }
   const step = by => zoomTo(s.z * by, undefined, true)
   /** Back to the whole photo without the small window; says whether there was anything to do. */
   function reset() {
@@ -153,7 +156,9 @@ export function zoomable(stage) {
     fingers.set(e.pointerId, now)
     if (!other) { if (s.z > 1) set({ ...s, x: s.x + now.x - old.x, y: s.y + now.y - old.y }); return }
     const gap = p => Math.max(20, Math.hypot(p.x - other.x, p.y - other.y)), mid = p => ({ x: (p.x + other.x) / 2, y: (p.y + other.y) / 2 })
-    const next = around(s, s.z * gap(now) / gap(old), mid(old))
+    const size = sizes()
+    if (!size) return
+    const next = around(s, s.z * gap(now) / gap(old), mid(old), most(...size))
     set({ z: next.z, x: next.x + mid(now).x - mid(old).x, y: next.y + mid(now).y - mid(old).y })
   })
   const lift = e => { fingers.delete(e.pointerId); if (!fingers.size) stage.classList.remove('held') }
