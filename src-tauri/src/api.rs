@@ -35,6 +35,7 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
         "remove_tag" => write!(lib.db().remove_tag(&a.ids, a.id)),
         "accept" => write!(lib.db().accept(&a.ids, &a.key)),
         "dismiss" => write!(lib.db().dismiss(&a.ids, &a.key)),
+        "turn" => write!(lib.db().turn(a.id, a.n)),
         "undo" => write!(lib.db().undo()),
         "rename_tag" => write!(lib.db().rename_tag(a.id, &a.name)),
         "delete_tag" => write!(lib.db().delete_tag(a.id)),

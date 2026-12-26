@@ -10,6 +10,7 @@ pub mod raw;
 pub mod rules;
 pub mod streets;
 pub mod thumbs;
+pub mod turn;
 pub mod update;
 pub mod video;
 #[cfg(all(windows, target_env = "gnu"))]

@@ -1,6 +1,7 @@
 // Videos: how they are counted in words, and the player in the large view.
 import { call, h, icon, num, photosN, plural, video as address } from './lib.js'
 import { convert } from './hevc.js'
+import { pose } from './turn.js'
 
 // ---------- words ----------
 const videos = new Set()
@@ -33,9 +34,10 @@ export function length(ms) {
 /**
  * Plays video `id` over what is already on the stage. Own controls, so they are large, Czech and the same on every system.
  * `name` of the file, `ms` known length, `auto` start right away, `cloud` downloads first,
- * `live` the short video of a live photo: no controls, plays once and disappears, then calls `onend(failed)`
+ * `live` the short video of a live photo: no controls, plays once and disappears, then calls `onend(failed)`,
+ * `turn` quarters by which that photo is turned
  */
-export function player(stage, id, { ms = 0, auto = false, live = false, cloud = false, name = '', onend } = {}) {
+export function player(stage, id, { ms = 0, auto = false, live = false, turn = 0, cloud = false, name = '', onend } = {}) {
   const v = h('video', { preload: 'metadata', playsInline: true, disablePictureInPicture: true, muted: localStorage.muted === '1' })
   const big = h('button.bigplay', { 'aria-label': 'Přehrát video', onclick: () => toggle() }, icon('play'))
   const small = h('button', { onclick: () => toggle() }), sound = h('button', { onclick: () => { v.muted = !v.muted; localStorage.muted = v.muted ? '1' : '0' } })
@@ -92,6 +94,7 @@ export function player(stage, id, { ms = 0, auto = false, live = false, cloud = 
   v.onloadedmetadata = () => {
     clearTimeout(slow); stage.querySelector('.outside')?.remove(); stage.classList.remove('dim')
     if (!v.videoWidth) return fail() // sound without a picture: the system lacks the codec
+    if (turn) pose(v, turn, false)
     draw()
   }
   // No still from the system: at least the first picture of the video itself.

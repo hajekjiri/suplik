@@ -4,3 +4,5 @@ dist/
 src-tauri/gen/
 src-tauri/target-win/
 .claude/
+*.key
+.env*

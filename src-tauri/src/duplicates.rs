@@ -1,6 +1,6 @@
 //! Byte-identical photos and videos: finding them in the background, suggesting what to keep, and cleaning up safely.
 //! The golden rule: a copy goes only after another copy was read and found equal right before.
-use crate::db::{Db, LIVE as MOVING, version};
+use crate::db::{Db, LIVE as MOVING, turned_version};
 use crate::library::{Library, mtime, offline};
 use crate::rules::{Os, Rules, fold};
 use rusqlite::{OptionalExtension, Result, params};
@@ -185,7 +185,7 @@ fn step_aside() {
 
 // ---- database ----
 struct Job { id: i64, path: String, size: i64, mtime: i64 }
-struct Row { full: Vec<u8>, id: i64, path: String, name: String, size: i64, mtime: i64, sort: i64, kept: bool }
+struct Row { full: Vec<u8>, id: i64, path: String, name: String, size: i64, mtime: i64, sort: i64, kept: bool, turn: i64 }
 impl Db {
     fn jobs(&self, sql: &str) -> Result<Vec<Job>> {
         self.con.prepare_cached(sql)?.query_map([], |r| Ok(Job { id: r.get(0)?, path: r.get(1)?, size: r.get(2)?, mtime: r.get(3)? }))?.collect()
@@ -211,9 +211,9 @@ impl Db {
         self.con.prepare_cached("UPDATE hashes SET full=? WHERE photo_id=? AND size=? AND mtime=?")?.execute(params![full, j.id, j.size, j.mtime]).map(|_| ())
     }
     fn copies(&self) -> Result<Vec<Row>> {
-        self.con.prepare_cached(&format!("SELECT h.full,p.id,p.path,p.name,p.size,p.mtime,p.sort,EXISTS(SELECT 1 FROM kept_copies k WHERE k.photo_id=p.id AND k.full=h.full)
+        self.con.prepare_cached(&format!("SELECT h.full,p.id,p.path,p.name,p.size,p.mtime,p.sort,EXISTS(SELECT 1 FROM kept_copies k WHERE k.photo_id=p.id AND k.full=h.full),p.turn
             FROM {LIVE} WHERE p.id NOT IN ({MOVING}) AND h.full IN (SELECT h.full FROM {LIVE} WHERE h.full IS NOT NULL GROUP BY 1 HAVING count(*)>1) ORDER BY h.full,p.id"))?
-            .query_map([], |r| Ok(Row { full: r.get(0)?, id: r.get(1)?, path: r.get(2)?, name: r.get(3)?, size: r.get(4)?, mtime: r.get(5)?, sort: r.get(6)?, kept: r.get(7)? }))?.collect()
+            .query_map([], |r| Ok(Row { full: r.get(0)?, id: r.get(1)?, path: r.get(2)?, name: r.get(3)?, size: r.get(4)?, mtime: r.get(5)?, sort: r.get(6)?, kept: r.get(7)?, turn: r.get(8)? }))?.collect()
     }
     fn tag_names(&self, ids: &[i64]) -> Result<HashMap<i64, Vec<String>>> {
         let mut out: HashMap<i64, Vec<String>> = HashMap::new();
@@ -228,13 +228,13 @@ impl Db {
         if ids.is_empty() { return self.con.execute("DELETE FROM kept_copies", []).map(|_| ()) }
         self.tx(|db| ids.iter().try_for_each(|id| db.con.execute("DELETE FROM kept_copies WHERE photo_id=?", [id]).map(|_| ())))
     }
-    /// If all these records are known copies of one photo, the one with the most tags speaks for them all.
+    /// If all these records are known copies of one photo, the one with the most tags speaks for them all, or among equals the one the user turned.
     pub(crate) fn richest_copy(&self, ids: &[i64]) -> Result<Option<i64>> {
         let j = serde_json::to_string(ids).unwrap();
         let (n, kinds): (i64, i64) = self.con.query_row("SELECT count(*),count(DISTINCT h.full) FROM hashes h JOIN photos p ON p.id=h.photo_id AND p.size=h.size AND p.mtime=h.mtime
             WHERE h.full IS NOT NULL AND p.id IN (SELECT value FROM json_each(?))", [&j], |r| Ok((r.get(0)?, r.get(1)?)))?;
         if n < ids.len() as i64 || kinds != 1 { return Ok(None) }
-        self.con.query_row("SELECT value FROM json_each(?) ORDER BY (SELECT count(*) FROM photo_tags WHERE photo_id=value) DESC, value LIMIT 1", [&j], |r| r.get(0)).optional()
+        self.con.query_row("SELECT value FROM json_each(?) ORDER BY (SELECT count(*) FROM photo_tags WHERE photo_id=value) DESC, (SELECT turn=0 FROM photos WHERE id=value), value LIMIT 1", [&j], |r| r.get(0)).optional()
     }
 }
 
@@ -379,7 +379,7 @@ impl Library {
             let r = rows[i];
             if !files.insert(id(r)) { continue } // another path to a file that is already here
             left &= r.kept;
-            copies.push(Copy { id: r.id, v: version(r.size, r.mtime), name: r.name.clone(), path: r.path.clone(), place: place(&self.rules, &r.path), tags: tags.get(&r.id).cloned().unwrap_or_default(), drop, away, cloud: self.rules.parent(&r.path).and_then(|d| self.rules.cloud(d)).map(|c| c.name), live: live.contains(&r.id) });
+            copies.push(Copy { id: r.id, v: turned_version(r.size, r.mtime, r.turn), name: r.name.clone(), path: r.path.clone(), place: place(&self.rules, &r.path), tags: tags.get(&r.id).cloned().unwrap_or_default(), drop, away, cloud: self.rules.parent(&r.path).and_then(|d| self.rules.cloud(d)).map(|c| c.name), live: live.contains(&r.id) });
         }
         if copies.len() < 2 { return None }
         let kind = if copies.iter().any(|c| c.drop) { Kind::Clean } else if left { Kind::Left } else { Kind::Backup };
