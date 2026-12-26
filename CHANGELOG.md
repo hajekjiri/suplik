@@ -6,17 +6,14 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 
 ### Added
 
-- Videa. Šuplík je najde stejně jako fotky, zařadí je mezi ně podle data a jdou popsat štítky, vyhledat i smazat do Koše. Vlevo přibyla položka Videa.
-- Přehrávání videí přímo v Šuplíku. Když některé přehrát neumí, otevře ho tlačítkem v přehrávači, který máte v počítači.
-- Videa z novějších iPhonů (HEVC) se ve Windows přehrají rovnou v Šuplíku, žádný placený doplněk není potřeba. Mají i náhled. Když počítač na 4K nestačí, nabídne Šuplík jiný přehrávač.
+- Videa. Šuplík je najde stejně jako fotky a rovnou je přehraje. Jdou popsat štítky, vyhledat i smazat do Koše. Které přehrát neumí, otevře tlačítkem v přehrávači z počítače.
+- Mapa míst, kde fotky a videa vznikly. Nahoře přepněte z Fotky na Mapa a klikněte na místo, ukážou se fotky odtud. Platí na ní i vybraný štítek nebo hledání.
+- Duplicitní fotky a videa. Šuplík sám najde ty úplně stejné a přebytečné kopie na jedno kliknutí přesune do Koše. Jedna vždycky zůstane a převezme i štítky ostatních. Kopie na jiném disku nebo v cloudu bývá záloha, proto se ke smazání sama nenavrhne.
+- Přiblížení otevřené fotky: lupou vpravo nahoře, kolečkem myši, dvěma prsty nebo dvojklikem.
+- Otočení otevřené fotky tlačítkem vpravo nahoře nebo klávesou R. Hned se uloží a platí v celém Šuplíku. Soubor s fotkou se nezmění.
+- Videa z novějších iPhonů (HEVC) se ve Windows přehrají bez placeného doplňku. Když počítač na 4K nestačí, nabídne Šuplík jiný přehrávač.
 - Živé fotky z iPhonu se ukážou jednou a tlačítkem Živá fotka se rozhýbou. Při mazání Šuplík upozorní, že do Koše půjde i jejich krátké video.
-- Duplicitní fotky. Šuplík sám najde fotky, které máte v počítači víckrát a jsou úplně stejné, a na jedno kliknutí přesune přebytečné kopie do Koše. Jedna vždycky zůstane a převezme i štítky ostatních. Kopie na jiném disku nebo v cloudu bývá záloha, proto se ke smazání sama nenavrhne.
-- Duplicity hlídá Šuplík i u videí a u otevřené fotky nebo videa je vidět, jestli je máte ještě někde jinde.
-- Mapa míst, kde fotky vznikly. Nahoře přepněte z Fotky na Mapa: z dálky barvy ukazují, kde je kolik fotek, po přiblížení uvidíte náhledy. Kliknutím na místo ukážete fotky a videa odtud.
-- Na mapě platí i vybraný štítek nebo hledání.
-- Po přiblížení přibudou na mapě dálnice, pak další silnice a nakonec ulice s názvy. Tahle podrobnější mapa se stahuje z internetu, jakmile je vidět jen několik zemí nebo menší kus světa, a její poskytovatel vidí, jaké místo si prohlížíte. Fotky zůstávají v počítači. Bez internetu zůstane jednodušší mapa.
-- Otevřenou fotku si můžete přiblížit: lupou vpravo nahoře, kolečkem myši, dvěma prsty nebo dvojklikem. V malém okénku je vidět, kterou část fotky si právě prohlížíte.
-- Otevřenou fotku můžete otočit tlačítkem vpravo nahoře nebo klávesou R. Hned se to uloží a otočená je pak v celém Šuplíku. Soubor s fotkou se nezmění.
+- Silnice a ulice na mapě po přiblížení. Stahují se z internetu a jejich poskytovatel vidí, jaké místo si prohlížíte. Fotky zůstávají v počítači. Bez internetu zůstane jednodušší mapa.
 
 ### Changed
 

@@ -12,7 +12,11 @@ files = {}
 for os, name in {'windows': 'Suplik.exe', 'mac': 'Suplik-Mac.dmg', 'linux': 'Suplik-Linux.AppImage'}.items():
     data = (root / 'dist' / name).read_bytes()
     files[os] = {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
-notes = [re.sub(r'[*`]|\[(.*?)\]\(.*?\)', r'\1', n) for n in re.findall(r'^- (.+)$', section[1], re.M)]
+def short(n):
+    """The program shows 200 characters of a note, so whole sentences are left out rather than cut."""
+    while len(n) > 200 and '. ' in n: n = n[:n.rindex('. ') + 1]
+    return n
+notes = [short(re.sub(r'[*`]|\[(.*?)\]\(.*?\)', r'\1', n)) for n in re.findall(r'^- (.+)$', section[1], re.M)]
 (root / 'dist/update.json').write_text(json.dumps({'version': version, 'notes': notes, 'files': files}, ensure_ascii=False, indent=1), 'utf-8')
 (root / 'dist/notes.md').write_text(section[1].strip() + '\n', 'utf-8')
 print(version)
