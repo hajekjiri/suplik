@@ -261,3 +261,4 @@ dialog small { color: var(--soft); }
 .toast { white-space: nowrap; } .toast span { padding-right: 10px; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; }
 
 @media (max-width: 1080px) { #sizebox { display: none; } #top h1 { width: auto; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::view-transition-group(*) { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
