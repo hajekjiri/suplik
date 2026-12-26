@@ -415,7 +415,7 @@ fn unreadable_photo_keeps_what_we_know() {
     e.lib.scan().unwrap();
     let id = all(&e.lib)[0];
     rusqlite::Connection::open(e.data.join("suplik.db")).unwrap().execute("UPDATE photos SET gps=0", []).unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::File::open(&p).is_ok() { return } // root reads everything
     e.lib.scan().unwrap();
     assert_eq!(on_map(&e.lib, &Filter::default()), [(id, 50.0, 14.0)]);
