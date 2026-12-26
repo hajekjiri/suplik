@@ -4,6 +4,8 @@ pub mod disks;
 pub mod duplicates;
 pub mod hevc;
 pub mod library;
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod meta;
 pub mod places;
 pub mod raw;

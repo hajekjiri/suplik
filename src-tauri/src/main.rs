@@ -26,11 +26,16 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
         "open_video" => {
             let id = args["id"].as_i64().unwrap_or(-1);
             let f = state.lib.db().file(id).filter(|f| state.lib.rules.is_video(&f.path)).ok_or("The video is gone.")?;
+            #[cfg(target_os = "linux")]
+            suplik::linux::open(&f.path).map_err(|e| e.to_string())?;
+            #[cfg(not(target_os = "linux"))]
             tauri_plugin_opener::open_path(&f.path, None::<&str>).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
         "hevc_open" => state.hevc.open_id(&state.lib, &args),
         "hevc_close" => { state.hevc.close(args["session"].as_u64().unwrap_or(0)); Ok(Value::Null) }
+        #[cfg(target_os = "linux")]
+        "video_address" => suplik::linux::address(&state.lib, args["id"].as_i64().unwrap_or(-1)).map(Value::from).ok_or("The video is gone.".into()),
         "update_install" => {
             let program = update::install(None)?;
             update::relaunch(&program).map_err(|e| e.to_string())?;
@@ -65,6 +70,8 @@ async fn hevc_next(state: State<'_, App>, session: u64) -> Result<tauri::ipc::Re
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    suplik::linux::prepare();
     update::wait_for_old();
     // Update without a window: “--update” takes the latest stable release, “--update 1.2.0” exactly that one.
     let mut args = std::env::args().skip_while(|a| a != "--update");

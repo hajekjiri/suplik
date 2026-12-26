@@ -1,7 +1,8 @@
 """Smoke test of the released program on Windows, macOS and Linux. For throwaway GitHub Actions machines: it uses the real data folder.
 
 python tools/smoke_test.py PROGRAM VERSION   lets an older PROGRAM update itself to VERSION and waits for it to reopen
-Checks the swapped file, thumbnails of 13 photos including HEIC, and the cleanup of the old version. Saves a screenshot to screenshots/.
+Checks the swapped file, thumbnails of 13 photos including HEIC, and the cleanup of the old version. On Linux also plays a video with
+the codecs of phones (HEVC and AAC), which the package brings along. Saves screenshots to screenshots/.
 """
 import hashlib, json, os, plistlib, shutil, sqlite3, subprocess, sys, time, urllib.request
 from pathlib import Path
@@ -47,6 +48,16 @@ def thumbs():
     try: return db.execute("SELECT count(*), sum(thumb_v <> '') FROM photos WHERE missing = 0").fetchone() == (13, 13)
     finally: db.close()
 
+def video_plays():
+    """The sample is red and blue in turns. Both colors on the screen mean that it plays."""
+    seen = set()
+    for _ in range(10):
+        picture('video')
+        r, g, b = Image.open(shots / 'linux-video.png').convert('RGB').getpixel((300, 300))
+        seen.add('red' if r > 180 > g + b else 'blue' if b > 180 > r + g else '')
+        if {'red', 'blue'} <= seen: return True
+        time.sleep(.7)
+
 exe = program / 'Contents/MacOS/suplik' if system == 'mac' else program
 if system != 'windows': exe.chmod(0o755)
 # Errors go to a file, not a pipe: on Windows the reopened program inherits the pipe and reading it would never end.
@@ -71,4 +82,15 @@ wait('13 photos with thumbnails', thumbs, 90)
 wait('old version cleaned up', lambda: not list(program.parent.glob(f'.{program.name}.*')), 40)
 time.sleep(3)
 picture('window')
+if system == 'linux':
+    shutil.copy(Path(__file__).parent.parent / 'src-tauri/tests/data/sample.mp4', photos / 'video.mp4')
+    wait('video found', lambda: sqlite3.connect(data / 'suplik.db').execute("SELECT count(*) FROM photos WHERE missing = 0").fetchone() == (14,), 60)
+    time.sleep(3)
+    window = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--name', 'plík'], text=True).split()[0]
+    # The newest is first: focus it, open it and play it.
+    subprocess.run(['xdotool', 'windowfocus', window], check=True)
+    for key in ('Right', 'Return', 'space'):
+        subprocess.run(['xdotool', 'key', key], check=True)
+        time.sleep(2)
+    wait('video plays', video_plays, 30)
 assert running(), 'Šuplík quit in the meantime.'

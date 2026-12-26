@@ -18,6 +18,8 @@ case "$(uname -s)" in
     hdiutil verify -quiet "$out" ;;
   Linux)
     rm -rf target/release/bundle
+    bash ../tools/linux_media.sh target/media
+    export GSTREAMER_PLUGINS_DIR="$PWD/target/media/plugins" GSTREAMER_HELPERS_DIR="$PWD/target/media/helpers"
     "${tauri[@]}" build --bundles appimage
     cp target/release/bundle/appimage/*.AppImage "$out" ;;
   *)

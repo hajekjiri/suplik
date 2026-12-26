@@ -136,7 +136,7 @@ jobs:
       - if: env.PREVIOUS != ''
         run: mkdir old && curl -sSfL --retry 3 -o "old/$FILE" "https://github.com/$GITHUB_REPOSITORY/releases/download/$PREVIOUS/$FILE"
       - if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb imagemagick dbus-x11 fuse3 libgl1 libegl1 libgles2 fonts-dejavu-core
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb imagemagick xdotool dbus-x11 fuse3 libgl1 libegl1 libgles2 fonts-dejavu-core
       - name: Update the old version to the new one
         timeout-minutes: 12
         run: |
