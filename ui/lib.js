@@ -13,6 +13,13 @@ export async function tile(at) {
   if (!r.ok) throw await r.text()
   return r.arrayBuffer()
 }
+/** The next piece of a converted video, empty at its end. */
+export async function hevcNext(session) {
+  if (core) return core.invoke('hevc_next', { session })
+  const r = await fetch('/call/hevc_next', { method: 'POST', body: JSON.stringify({ session }) })
+  if (!r.ok) throw await r.text()
+  return r.arrayBuffer()
+}
 const base = !core ? '/foto' : navigator.userAgent.includes('Windows') ? 'http://foto.localhost' : 'foto://localhost'
 export const foto = (kind, id, v) => `${base}/${kind}/${id}?v=${v}`
 export const video = id => `${base}/play/${id}`

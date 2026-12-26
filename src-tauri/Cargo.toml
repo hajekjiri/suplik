@@ -22,6 +22,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rust_h265 = "0.5"
 rusqlite = { version = "0.44", features = ["bundled"] }
 notify = "9"
 rayon = "1"
@@ -29,6 +30,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 flate2 = "1"
 heifer = { version = "1.10", default-features = false, features = ["heic", "avif"] }
+heifer-hevc-dec = "1.10"
 jpeg-decoder = { version = "0.3", default-features = false }
 kamadak-exif = "0.6"
 sha2 = "0.10"
@@ -40,7 +42,7 @@ ureq = { version = "3", default-features = false, features = ["native-tls"] }
 core-foundation = "0.10"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell"] }
 
 [dev-dependencies]
 ed25519-dalek = { version = "2", features = ["std"] }

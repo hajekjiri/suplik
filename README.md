@@ -15,7 +15,7 @@
 - **Bez vás na fotky nesahá.** Neupravuje je a nikam je neposílá. Z internetu se stahují jen ulice, když mapu přiblížíte. Jejich poskytovatel přitom vidí, jaké místo si prohlížíte. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
 - **Aktualizuje se jedním kliknutím.** Jednou denně se podívá na GitHub, jestli nevyšla nová verze. Nic o vás ani o fotkách přitom neposílá a v Nápovědě to jde vypnout.
 - **Zobrazí i fotky z iPhonu (HEIC) a RAW** bez doplňků do systému.
-- **Přehraje videa** přímo v okně. Co okno neumí, otevře v přehrávači, který máte v počítači.
+- **Přehraje videa** přímo v okně, i ta z novějších iPhonů (HEVC) a bez doplňků do systému. Co přehrát neumí, otevře v přehrávači, který máte v počítači.
 - **Je rychlý.** 20 000 fotek projde poprvé za 0,3 s a příště za 0,04 s (měřeno na MacBooku s malými JPEG).
 
 | Štítky u fotky | Průvodce prvním spuštěním |
@@ -40,12 +40,13 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 
 | Kde | Co |
 | --- | --- |
-| `ui/` | rozhraní: `app.js` (fotky a štítky), `map.js`, `geo.js`, `streets.js` a `tiles.js` (mapa), `duplicates.js` (duplicitní fotky), `video.js` (přehrávač), `zoom.js` (přiblížení fotky), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
+| `ui/` | rozhraní: `app.js` (fotky a štítky), `map.js`, `geo.js`, `streets.js` a `tiles.js` (mapa), `duplicates.js` (duplicitní fotky), `video.js` (přehrávač), `hevc.js` (videa HEVC ve Windows), `zoom.js` (přiblížení fotky), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
 | `src-tauri/src/library.rs` | průchod disku a sledování změn |
 | `src-tauri/src/db.rs` | cache a štítky v SQLite |
 | `src-tauri/src/duplicates.rs` | hledání a bezpečné mazání duplicitních fotek |
 | `src-tauri/src/thumbs.rs` | náhledy |
 | `src-tauri/src/video.rs` | údaje z hlavičky videa, jeho náhled a posílání po částech do přehrávače |
+| `src-tauri/src/hevc/` | převod videí HEVC za běhu, když je okno neumí |
 | `src-tauri/src/raw.rs` | hotový náhled a údaje ze souborů RAW |
 | `src-tauri/src/places.rs` | souřadnice na název města, města pro mapu |
 | `src-tauri/src/streets.rs` | stahování a cache ulic pro mapu |
@@ -59,7 +60,8 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 - **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
 - **Cloud.** Fotky uložené jen v OneDrive nebo iCloudu se samy nestahují.
 - **Aktualizace.** U každého vydání je popis s otisky souborů a podpis Ed25519. Program přijme jen to, co podpisu a otisku odpovídá, a když se výměna nepovede, zůstane původní verze.
-- **Videa.** Čte se jen hlavička souboru, i přehrávač dostává video po malých částech. Přehrávání, náhledy i kodeky jsou věcí systému, žádné se nepřibalují. V Linuxu se videa otevírají hlavně v přehrávači systému.
+- **Videa.** Čte se jen hlavička souboru, i přehrávač dostává video po malých částech. Přehrávání, náhledy i kodeky jsou věcí systému, přibalený je jen dekodér HEVC. V Linuxu se videa otevírají hlavně v přehrávači systému.
+- **HEVC ve Windows.** Okno ho bez placeného doplňku neumí. Snímky proto dekóduje přibalený [rust_h265](https://github.com/roticv/rust_h265) v čistém Rustu a kodér H.264, který je součástí Windows, je hned zase zabalí. Okno je dostává po půlvteřinách, nejvýš 20 vteřin dopředu a bez dočasných souborů, zvuk AAC beze změny. Ze 4K se dělá Full HD a z HDR obyčejné barvy. Když počítač nestíhá, zůstane tlačítko pro jiný přehrávač. Zkouší to workflow HEVC přímo ve Windows.
 - **Živé fotky.** Video MOV do 5 sekund, které leží ve stejné složce jako stejnojmenná fotka HEIC nebo JPG, se neukazuje zvlášť.
 - **HEIC** dekóduje na Macu systém, jinde přibalený [heifer](https://github.com/HarpeLm/Heifer).
 - **Data** jsou ve Windows v `%LOCALAPPDATA%\cz.suplik.app`, na Macu v `~/Library/Application Support/cz.suplik.app`, v Linuxu v `~/.local/share/cz.suplik.app`.
@@ -75,7 +77,7 @@ tools/build.sh dist/Suplik
 Testy:
 
 ```bash
-cd src-tauri && cargo test && node --test ../tools/test_update.mjs ../tools/test_map.mjs ../tools/test_tiles.mjs
+cd src-tauri && cargo test && node --test ../tools/test_update.mjs ../tools/test_map.mjs ../tools/test_tiles.mjs ../tools/test_hevc.mjs
 ```
 
 Rozhraní v prohlížeči na http://127.0.0.1:4173 (jiný port nastaví `SUPLIK_PORT`):

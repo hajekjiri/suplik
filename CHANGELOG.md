@@ -8,6 +8,7 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 
 - Videa. Šuplík je najde stejně jako fotky, zařadí je mezi ně podle data a jdou popsat štítky, vyhledat i smazat do Koše. Vlevo přibyla položka Videa.
 - Přehrávání videí přímo v Šuplíku. Když některé přehrát neumí, otevře ho tlačítkem v přehrávači, který máte v počítači.
+- Videa z novějších iPhonů (HEVC) se ve Windows přehrají rovnou v Šuplíku, žádný placený doplněk není potřeba. Mají i náhled. Když počítač na 4K nestačí, nabídne Šuplík jiný přehrávač.
 - Živé fotky z iPhonu se ukážou jednou a tlačítkem Živá fotka se rozhýbou. Při mazání Šuplík upozorní, že do Koše půjde i jejich krátké video.
 - Duplicitní fotky. Šuplík sám najde fotky, které máte v počítači víckrát a jsou úplně stejné, a na jedno kliknutí přesune přebytečné kopie do Koše. Jedna vždycky zůstane a převezme i štítky ostatních. Kopie na jiném disku nebo v cloudu bývá záloha, proto se ke smazání sama nenavrhne.
 - Duplicity hlídá Šuplík i u videí a u otevřené fotky nebo videa je vidět, jestli je máte ještě někde jinde.

@@ -120,7 +120,7 @@ pub fn make(p: &Path, size: u32) -> Option<Vec<u8>> {
         }
     }.or_else(|| system::thumbnail(p, size))
 }
-fn finish(img: DynamicImage, size: u32, turn: u8) -> Option<Vec<u8>> {
+pub(crate) fn finish(img: DynamicImage, size: u32, turn: u8) -> Option<Vec<u8>> {
     let mut img = if img.width().max(img.height()) > size { img.resize(size, size, FilterType::Triangle) } else { img };
     img.apply_orientation(Orientation::from_exif(turn).unwrap_or(Orientation::NoTransforms));
     encode(img)

@@ -1,11 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use serde_json::{Value, json};
 use std::sync::Arc;
-use suplik::{api, library::Library, streets::{Streets, Tile}, thumbs, update, video};
+use suplik::{api, hevc, library::Library, streets::{Streets, Tile}, thumbs, update, video};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-struct App { lib: Arc<Library>, pool: Arc<thumbs::Pool>, thumbs: std::path::PathBuf, streets: Arc<Streets> }
+struct App { lib: Arc<Library>, pool: Arc<thumbs::Pool>, thumbs: std::path::PathBuf, streets: Arc<Streets>, hevc: Arc<hevc::Sessions> }
 
 #[tauri::command(async)]
 fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Result<Value, String> {
@@ -29,6 +29,8 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
             tauri_plugin_opener::open_path(&f.path, None::<&str>).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
+        "hevc_open" => state.hevc.open_id(&state.lib, &args),
+        "hevc_close" => { state.hevc.close(args["session"].as_u64().unwrap_or(0)); Ok(Value::Null) }
         "update_install" => {
             let program = update::install(None)?;
             update::relaunch(&program).map_err(|e| e.to_string())?;
@@ -53,6 +55,13 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
 async fn tile(state: State<'_, App>, at: Tile) -> Result<tauri::ipc::Response, String> {
     let streets = state.streets.clone();
     tauri::async_runtime::spawn_blocking(move || streets.tile(at)).await.map_err(|e| e.to_string())?.map(tauri::ipc::Response::new)
+}
+
+/// The next piece of a converted video. Waits for the decoder, so it has its own thread.
+#[tauri::command]
+async fn hevc_next(state: State<'_, App>, session: u64) -> Result<tauri::ipc::Response, String> {
+    let hevc = state.hevc.clone();
+    tauri::async_runtime::spawn_blocking(move || hevc.next(session)).await.map_err(|e| e.to_string())?.map(tauri::ipc::Response::new)
 }
 
 fn main() {
@@ -107,10 +116,10 @@ fn main() {
             // Once the new version has kept running, the previous one is no longer needed.
             std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(10)); update::clean() });
             thumbs::prepare(lib.clone(), data.join("thumbs"));
-            app.manage(App { lib, pool: thumbs::Pool::start(), thumbs: data.join("thumbs"), streets: Arc::new(Streets::new(data.join("streets"))) });
+            app.manage(App { lib, pool: thumbs::Pool::start(), thumbs: data.join("thumbs"), streets: Arc::new(Streets::new(data.join("streets"))), hevc: Arc::new(hevc::Sessions::new(hevc::system_encoder())) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![call, tile])
+        .invoke_handler(tauri::generate_handler![call, tile, hevc_next])
         .run(tauri::generate_context!())
         .expect("failed to start Šuplík");
 }

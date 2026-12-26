@@ -1,5 +1,6 @@
 // Videos: how they are counted in words, and the player in the large view.
 import { call, h, icon, num, photosN, plural, video as address } from './lib.js'
+import { convert } from './hevc.js'
 
 // ---------- words ----------
 const videos = new Set()
@@ -41,7 +42,7 @@ export function player(stage, id, { ms = 0, auto = false, live = false, cloud = 
   const seek = h('input', { type: 'range', min: 0, max: 1000, step: 1, value: 0, 'aria-label': 'Místo ve videu' }), now = h('span', '0:00'), all = h('span', ms ? length(ms) : '')
   const bar = h('div.bar', small, now, seek, all, sound)
   const box = h('div.player.paused', v, h('div.spin'), !live && big, !live && bar)
-  let over = false, idle, slow, want = auto, dragging = false
+  let over = false, idle, slow, want = auto, dragging = false, own
   const show = (e, name, label) => { if (e.shows !== name) { e.shows = name; e.replaceChildren(icon(name)); e.title = label; e.setAttribute('aria-label', label) } }
   const draw = () => {
     if (over) return
@@ -63,7 +64,7 @@ export function player(stage, id, { ms = 0, auto = false, live = false, cloud = 
   function stop() {
     if (over) return
     over = true
-    clearTimeout(idle); clearTimeout(slow)
+    clearTimeout(idle); clearTimeout(slow); own?.stop()
     v.pause(); v.removeAttribute('src'); v.load() // lets go of the file and of the memory
     box.remove()
   }
@@ -72,14 +73,22 @@ export function player(stage, id, { ms = 0, auto = false, live = false, cloud = 
     v.pause()
     try { await call('open_video', { id }) } catch (x) { console.error(x); b.previousSibling.textContent = 'V počítači se nenašel program, který by tohle video otevřel.' }
   } }, icon('open'), 'Otevřít v přehrávači'))
-  function fail() {
+  /** The window cannot play it; the core may still know a way. */
+  function fail(tooSlow) {
     if (over) return
+    if (!own) {
+      clearTimeout(slow)
+      const from = v.currentTime || 0
+      v.pause(); v.removeAttribute('src'); v.load() // it could play the sound alone
+      own = convert(v, id, from, () => want, fail)
+      return busy()
+    }
     stop()
     if (live) return onend?.(true)
     stage.querySelector('.outside')?.remove()
-    stage.classList.add('dim'); stage.append(outside('Tenhle druh videa tu přehrát neumím. Zkuste to v přehrávači, který máte v počítači.'))
+    stage.classList.add('dim'); stage.append(outside(tooSlow === true ? 'Tohle video je na tenhle počítač moc náročné. Zkuste ho v přehrávači, který máte v počítači.' : 'Tenhle druh videa tu přehrát neumím. Zkuste to v přehrávači, který máte v počítači.'))
   }
-  v.onerror = fail
+  v.onerror = () => fail()
   v.onloadedmetadata = () => {
     clearTimeout(slow); stage.querySelector('.outside')?.remove(); stage.classList.remove('dim')
     if (!v.videoWidth) return fail() // sound without a picture: the system lacks the codec

@@ -275,11 +275,11 @@ fn mime(path: &str) -> &'static str {
 }
 
 // ---------- still ----------
-/// A picture from the start of the video. The system makes it (macOS and Windows); elsewhere the window draws a tile.
+/// A picture from the start of the video. The system makes it (macOS and Windows), HEVC we can do ourselves; otherwise the window draws a tile.
 #[cfg(target_os = "macos")]
 pub fn still(p: &Path, size: u32) -> Option<Vec<u8>> { av::still(p, size) }
 #[cfg(not(target_os = "macos"))]
-pub fn still(p: &Path, size: u32) -> Option<Vec<u8>> { crate::thumbs::system::thumbnail(p, size) }
+pub fn still(p: &Path, size: u32) -> Option<Vec<u8>> { crate::thumbs::system::thumbnail(p, size).or_else(|| crate::thumbs::finish(crate::hevc::still(p)?.into(), size, 1)) }
 
 #[cfg(target_os = "macos")]
 mod av {

@@ -2,6 +2,7 @@ pub mod api;
 pub mod db;
 pub mod disks;
 pub mod duplicates;
+pub mod hevc;
 pub mod library;
 pub mod meta;
 pub mod places;

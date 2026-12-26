@@ -3237,6 +3237,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust_h265"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "136c8cbd70fc2e95b3d40a089a06f8af6a5d913aae29954ef26faf78369773f6"
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3699,12 +3705,14 @@ dependencies = [
  "ed25519-dalek",
  "flate2",
  "heifer",
+ "heifer-hevc-dec",
  "image",
  "jpeg-decoder",
  "kamadak-exif",
  "notify",
  "rayon",
  "rusqlite",
+ "rust_h265",
  "serde",
  "serde_json",
  "sha2 0.10.9",
