@@ -4,6 +4,10 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+
+- Na časové ose vpravo je pořád vidět čára, která ukazuje, kde zrovna jste.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added
