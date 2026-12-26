@@ -10,9 +10,9 @@
 - **Najde fotky sám.** Projde celý počítač i připojené disky, nebo jen složky, které vyberete. Nové, přesunuté a smazané fotky pozná hned.
 - **Navrhuje štítky** podle složky, místa a měsíce focení. Místo pozná bez internetu a pojmenuje ho česky.
 - **Uklidí duplicitní fotky.** Najde fotky, které máte víckrát a jsou úplně stejné, a přebytečné kopie na jedno kliknutí přesune do Koše. Jedna vždycky zůstane.
-- **Ukáže fotky na mapě.** Uvidíte, kde jste fotili nejvíc, a kliknutím na místo se dostanete k fotkám odtud. Mapa funguje bez internetu.
+- **Ukáže fotky na mapě.** Uvidíte, kde jste fotili nejvíc, a kliknutím na místo se dostanete k fotkám odtud. Zblízka jsou na mapě i ulice.
 - **Rychle najde i staré fotky.** Vpravo je časová osa s roky a měsíci, stačí kliknout nebo táhnout.
-- **Bez vás na fotky nesahá.** Neupravuje je a nikam je neposílá. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
+- **Bez vás na fotky nesahá.** Neupravuje je a nikam je neposílá. Z internetu se stahují jen ulice, když mapu přiblížíte. Jejich poskytovatel přitom vidí, jaké místo si prohlížíte. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
 - **Aktualizuje se jedním kliknutím.** Jednou denně se podívá na GitHub, jestli nevyšla nová verze. Nic o vás ani o fotkách přitom neposílá a v Nápovědě to jde vypnout.
 - **Zobrazí i fotky z iPhonu (HEIC) a RAW** bez doplňků do systému.
 - **Je rychlý.** 20 000 fotek projde poprvé za 0,3 s a příště za 0,04 s (měřeno na MacBooku s malými JPEG).
@@ -39,18 +39,19 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 
 | Kde | Co |
 | --- | --- |
-| `ui/` | rozhraní: `app.js` (fotky a štítky), `map.js` a `geo.js` (mapa), `duplicates.js` (duplicitní fotky), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
+| `ui/` | rozhraní: `app.js` (fotky a štítky), `map.js`, `geo.js`, `streets.js` a `tiles.js` (mapa), `duplicates.js` (duplicitní fotky), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
 | `src-tauri/src/library.rs` | průchod disku a sledování změn |
 | `src-tauri/src/db.rs` | cache a štítky v SQLite |
 | `src-tauri/src/duplicates.rs` | hledání a bezpečné mazání duplicitních fotek |
 | `src-tauri/src/thumbs.rs` | náhledy |
 | `src-tauri/src/raw.rs` | hotový náhled a údaje ze souborů RAW |
 | `src-tauri/src/places.rs` | souřadnice na název města, města pro mapu |
+| `src-tauri/src/streets.rs` | stahování a cache ulic pro mapu |
 | `src-tauri/src/update.rs` | stažení, ověření a výměna za novou verzi |
 | `src-tauri/src/rules.rs` | co je fotka, co se přeskakuje, návrh štítku podle složky |
 
 - **Cache.** Fotka se stejnou cestou, velikostí a časem se znovu nečte. Změny hlásí systém, pro jistotu se vše projde při spuštění a pak každých 30 minut.
-- **Mapa.** Podklad je v `ui/map.bin`, z internetu se nic nestahuje. Vyrábí ho `tools/make_map.py`, názvy měst jsou z `places.tsv`. Vybraná oblast je součást filtru v jádru.
+- **Mapa.** Podklad pro pohled z dálky je v `ui/map.bin`, vyrábí ho `tools/make_map.py` a názvy měst jsou z `places.tsv`. Ulice od přiblížení 10 jsou vektorové dlaždice z [OpenFreeMap](https://openfreemap.org). Stahuje je jádro, jen pro to, co je právě vidět, a nechává si nejvýš 200 MB ve složce `streets`. Posílá se číslo dlaždice a `Suplik/<verze>`. Vybraná oblast je součást filtru v jádru.
 - **Přesuny.** Přesunutá fotka se pozná podle velikosti a času, takže jí štítky zůstanou.
 - **Duplicity.** Porovnávají se jen stejně velké soubory: nejdřív prvních 16 kB, celý obsah až při shodě. Otisky zůstávají v databázi. Těsně před smazáním se kopie znovu porovná bajt po bajtu s tou, která zůstane.
 - **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
@@ -70,7 +71,7 @@ tools/build.sh dist/Suplik
 Testy:
 
 ```bash
-cd src-tauri && cargo test && node --test ../tools/test_update.mjs ../tools/test_map.mjs
+cd src-tauri && cargo test && node --test ../tools/test_update.mjs ../tools/test_map.mjs ../tools/test_tiles.mjs
 ```
 
 Rozhraní v prohlížeči na http://127.0.0.1:4173 (jiný port nastaví `SUPLIK_PORT`):
@@ -93,7 +94,7 @@ Podpisový klíč je v prostředí `release` jako tajný údaj `SIGNING_KEY`: 32
 
 ## Poděkování
 
-Místa: [GeoNames](https://www.geonames.org), CC BY 4.0. Mapa: [Natural Earth](https://www.naturalearthdata.com), volné dílo. Ukázkové fotky: [raw.pixls.us](https://raw.pixls.us), CC0. 
+Místa: [GeoNames](https://www.geonames.org), CC BY 4.0. Mapa: [Natural Earth](https://www.naturalearthdata.com), volné dílo. Ulice: © přispěvatelé [OpenStreetMap](https://www.openstreetmap.org/copyright), ODbL, © [OpenMapTiles](https://openmaptiles.org), stahované z [OpenFreeMap](https://openfreemap.org). Ukázkové fotky: [raw.pixls.us](https://raw.pixls.us), CC0. 
 
 ## Licence
 

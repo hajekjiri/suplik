@@ -9,7 +9,8 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 - Duplicitní fotky. Šuplík sám najde fotky, které máte v počítači víckrát a jsou úplně stejné, a na jedno kliknutí přesune přebytečné kopie do Koše. Jedna vždycky zůstane a převezme i štítky ostatních. Kopie na jiném disku nebo v cloudu bývá záloha, proto se ke smazání sama nenavrhne.
 - U otevřené fotky je vidět, jestli ji máte ještě někde jinde.
 - Mapa míst, kde fotky vznikly. Nahoře přepněte z Fotky na Mapa: z dálky uvidíte, kde jste fotili nejvíc, po přiblížení náhledy. Kliknutím na místo ukážete fotky odtud.
-- Na mapě platí i vybraný štítek nebo hledání. Mapa funguje bez internetu a nic o fotkách neposílá.
+- Na mapě platí i vybraný štítek nebo hledání.
+- Zblízka jsou na mapě ulice s názvy. Stahují se z internetu a jejich poskytovatel vidí, jaké místo si prohlížíte. Fotky zůstávají v počítači. Bez internetu funguje mapa bez ulic.
 
 ### Changed
 

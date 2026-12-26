@@ -1,8 +1,9 @@
-// Map of the places where photos were taken. Everything is drawn from bundled data, nothing is downloaded.
-import { $, call, foto, h, icon, num, photosN } from './lib.js'
+// Map of the places where photos were taken. From afar it is drawn from bundled data, streets are downloaded when zoomed in.
+import { $, call, foto, h, icon, num, photosN, tile } from './lib.js'
+import { FROM, createStreets } from './streets.js'
 import { Photos, heat, latToY, lonToX, mod1, readBase, trace, viewBox, xToLon, yToLat } from './geo.js'
 
-const MAX_ZOOM = 17, MARGIN = .35, HEAT_CELL = 6
+const MAX_ZOOM = 19, MARGIN = .35, HEAT_CELL = 6
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), night = matchMedia('(prefers-color-scheme: dark)')
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }
@@ -20,12 +21,17 @@ const stage = h('div', { id: 'mapview', tabIndex: 0, role: 'group', 'aria-label'
 const tip = h('div', { id: 'maptip', hidden: true })
 const legend = h('div', { id: 'maplegend' }, h('i'), h('span', 'Kde svítí nejvíc, tam je nejvíc fotek. Kliknutím je ukážete.'))
 const note = h('div', { id: 'mapnote' }), scale = h('div', { id: 'mapscale', 'aria-hidden': 'true' })
+const fail = h('div', { id: 'mapfail', hidden: true }, 'Ulice se teď nepodařilo načíst')
+const source = id => () => call('map_source', { id })
+const credit = h('div', { id: 'mapcredit', hidden: true }, h('button', { onclick: source(0) }, '© přispěvatelé OpenStreetMap'), h('button', { onclick: source(1) }, '© OpenMapTiles'))
 const show = h('button.primary', { id: 'mapshow', hidden: true, onclick: () => { const m = photos.inside(box()); if (m.length) on.area([box()], photos.near(m)) } })
 const zoomIn = h('button', { 'aria-label': 'Přiblížit', title: 'Přiblížit', onclick: () => step(1) }, icon('plus'))
 const zoomOut = h('button', { 'aria-label': 'Oddálit', title: 'Oddálit', onclick: () => step(-1) }, icon('minus'))
 const all = h('button.second', { id: 'mapall', onclick: () => { touched = false; fit(true) } }, icon('globe'), 'Ukázat všechny')
 const empty = h('div', { id: 'mapempty', hidden: true })
-root.append(stage, tip, legend, h('div', { id: 'mapzoom' }, zoomIn, zoomOut), all, h('div', { id: 'mapfoot' }, note, show, scale), empty)
+root.append(stage, tip, legend, h('div', { id: 'mapzoom' }, zoomIn, zoomOut), all, h('div', { id: 'mapfoot' }, note, fail, show, scale), credit, empty)
+const STREET = () => `600 12px ${font}`
+const streets = createStreets({ load: tile, want: tiles => call('streets', { tiles }), changed: () => redraw(), measure: name => { ctx.font = STREET(); return ctx.measureText(name).width } })
 
 // ---------- data ----------
 /** `state`: how many photos match, whether they are still being looked for, and a key that changes with the filter. */
@@ -153,9 +159,12 @@ function tick(now) {
   busy = !!move || fingers.size > 0
   const s = size()
   drawPlate(s)
+  const still = !move && !fingers.size && !pinching, zooming = pinching || fingers.size > 1 || !!move && Math.abs((move.zooming ? aim : move.to ?? z) - z) > .001
+  const painting = streets.draw(ctx, { cx, cy, z, w, h: hh, dpr, colors, zooming, still, strength: smooth(FROM, FROM + 1, z), now, calm: calm.matches })
+  if (credit.hidden === streets.drawn) { credit.hidden = !streets.drawn; root.classList.toggle('streets', streets.drawn) }
   drawHeat(s)
   const taken = placeMarks(s, dt), fading = drawLabels(s, dt, [...panels, ...taken])
-  if (move || fading || sliding) { before = now; redraw() } else { before = 0 }
+  if (move || fading || sliding || painting) { before = now; redraw() } else { before = 0 }
   clearTimeout(resting)
   resting = setTimeout(atRest, 120)
 }
@@ -175,9 +184,11 @@ function atRest() {
   const length = [5, 2, 1].map(k => k * 10 ** Math.floor(Math.log10(most))).find(v => v <= most)
   scale.textContent = length >= 1000 ? `${num(length / 1000)} km` : `${num(length)} m`
   scale.style.width = length / metre + 'px'
+  const { failed, fresh } = streets.rest(cx, cy, z, w, hh)
+  fail.hidden = !failed
   const r = root.getBoundingClientRect(), old = String(panels)
-  panels = [legend, zoomIn.parentNode, all, note, show, scale].filter(e => !e.hidden && (e !== legend || z < near)).map(e => { const b = e.getBoundingClientRect(); return [b.left - r.left - 4, b.top - r.top - 4, b.right - r.left + 4, b.bottom - r.top + 4] })
-  if (String(panels) !== old) redraw()
+  panels = [legend, zoomIn.parentNode, all, note, fail, show, scale, credit].filter(e => !e.hidden && (e !== legend || z < near)).map(e => { const b = e.getBoundingClientRect(); return [b.left - r.left - 4, b.top - r.top - 4, b.right - r.left + 4, b.bottom - r.top + 4] })
+  if (fresh || String(panels) !== old) redraw()
   fetchCovers(); fetchTowns()
 }
 
@@ -187,7 +198,7 @@ const sheet = document.createElement('canvas')
 function drawPlate(s) {
   if (!colors) {
     const css = getComputedStyle(root)
-    colors = Object.fromEntries(['sea', 'land', 'coast', 'river', 'urban', 'border', 'text', 'soft', 'halo'].map(n => [n, css.getPropertyValue('--map-' + n).trim()]))
+    colors = Object.fromEntries(['sea', 'land', 'coast', 'river', 'urban', 'border', 'text', 'soft', 'halo', 'green', 'wood', 'sand', 'ice', 'building', 'road', 'roadedge', 'main', 'mainedge', 'path', 'rail'].map(n => [n, css.getPropertyValue('--map-' + n).trim()]))
     font = getComputedStyle(document.body).fontFamily
   }
   const pw = w * (1 + 2 * MARGIN), ph = hh * (1 + 2 * MARGIN)
@@ -385,18 +396,28 @@ function drawLabels(s, dt, taken) {
     taken.push(b); text('c' + c.name, c.name, f, colors.soft, x - t, y)
   } }
   lands(false)
-  for (const p of towns) {
+  const detailed = streets.places()
+  for (const p of detailed.length ? detailed : towns) {
     if (p.people < least && z < 12) break
     const [x, y] = point(p)
     if (x < -50 || x > w + 50 || y < -20 || y > hh + 20) continue
-    const big = p.people > least * 12, f = `${big ? 650 : 500} ${big ? 15 : 13}px ${font}`, t = width(p.name, f)
+    const big = p.big ?? p.people > least * 12, f = `${big ? 650 : 500} ${big ? 15 : 13}px ${font}`, t = width(p.name, f)
     // The last two places are for a town hidden below a picture of its photos.
-    const spot = [[x + 7, y], [x - 7 - t, y], [x - t / 2, y - 14], [x - t / 2, y + 14], ...big ? [[x - t / 2, y - 58], [x - t / 2, y + 66]] : []].find(([a, b]) => free([a - 3, b - 9, a + t + 3, b + 9]))
+    const spot = (p.dot === false ? [[x - t / 2, y]] : [[x + 7, y], [x - 7 - t, y], [x - t / 2, y - 14], [x - t / 2, y + 14], ...big ? [[x - t / 2, y - 58], [x - t / 2, y + 66]] : []]).find(([a, b]) => free([a - 3, b - 9, a + t + 3, b + 9]))
     if (!spot) continue
     taken.push([spot[0] - 12, spot[1] - 15, spot[0] + t + 12, spot[1] + 15], [x - 4, y - 4, x + 4, y + 4])
     text(p.id, p.name, f, colors.text, ...spot)
-    if (Math.abs(spot[1] - y) > 20) continue
+    if (p.dot === false || Math.abs(spot[1] - y) > 20) continue
     ctx.beginPath(); ctx.arc(x, y, big ? 3 : 2.2, 0, 7); ctx.lineWidth = 2; ctx.stroke(); ctx.fill(); ctx.lineWidth = 3.5
+  }
+  const same = new Map()
+  for (const n of streets.names()) {
+    const [x, y] = point(n), a = Math.abs(Math.cos(n.angle)), b = Math.abs(Math.sin(n.angle)), rx = a * n.wide / 2 + b * 8 + 3, ry = b * n.wide / 2 + a * 8 + 2, r = [x - rx, y - ry, x + rx, y + ry]
+    if (x < 0 || x > w || y < 0 || y > hh || !free(r) || same.get(n.name)?.some(([c, d]) => Math.hypot(c - x, d - y) < 240)) continue
+    same.set(n.name, [...same.get(n.name) ?? [], [x, y]]); taken.push(r)
+    ctx.save(); ctx.translate(x, y); ctx.rotate(n.angle)
+    text(n.id, n.name, STREET(), colors.text, -n.wide / 2, 0)
+    ctx.restore()
   }
   lands(true) // the Vatican must not push out Rome
   ctx.globalAlpha = 1
@@ -406,6 +427,7 @@ function drawLabels(s, dt, taken) {
 
 // ---------- mouse, touch and keyboard ----------
 const fingers = new Map()
+let pinch = 0, pinching = false
 let start = null, speed = [0, 0], dragged = false, stamp = 0
 const at = e => { const r = root.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
 function middle() { const p = [...fingers.values()], n = p.length; return { x: p.reduce((s, q) => s + q[0], 0) / n, y: p.reduce((s, q) => s + q[1], 0) / n, d: n > 1 ? Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) : 0 } }
@@ -450,10 +472,9 @@ stage.addEventListener('wheel', e => {
   glide(clamp(by, -.9, .9), ...at(e))
 }, { passive: false })
 // The system browser on macOS reports pinching with events of its own.
-let pinch = 0
-stage.addEventListener('gesturestart', e => { e.preventDefault(); pinch = z; move = null })
+stage.addEventListener('gesturestart', e => { e.preventDefault(); pinch = z; pinching = true; move = null })
 stage.addEventListener('gesturechange', e => { e.preventDefault(); touched = true; zoomAt(pinch + Math.log2(e.scale), ...at(e)); redraw() })
-stage.addEventListener('gestureend', e => e.preventDefault())
+stage.addEventListener('gestureend', e => { e.preventDefault(); pinching = false; redraw() })
 root.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return
   const to = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
@@ -478,4 +499,4 @@ function resize() {
   tick(performance.now())
 }
 new ResizeObserver(resize).observe(root)
-night.addEventListener('change', () => { colors = palette = plate = null; redraw() })
+night.addEventListener('change', () => { streets.repaint(); colors = palette = plate = null; redraw() })

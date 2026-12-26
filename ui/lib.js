@@ -6,6 +6,13 @@ export async function call(cmd, args = {}) {
   if (!r.ok) throw await r.text()
   return r.json()
 }
+/** Bytes of one tile of the close-up map. */
+export async function tile(at) {
+  if (core) return core.invoke('tile', { at })
+  const r = await fetch('/call/tile', { method: 'POST', body: JSON.stringify({ at }) })
+  if (!r.ok) throw await r.text()
+  return r.arrayBuffer()
+}
 const base = !core ? '/foto' : navigator.userAgent.includes('Windows') ? 'http://foto.localhost' : 'foto://localhost'
 export const foto = (kind, id, v) => `${base}/${kind}/${id}?v=${v}`
 

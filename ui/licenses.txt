@@ -421,6 +421,8 @@ Microsoft WebView2 Loader: licence BSD, text níže
 Verze pro Linux navíc obsahuje WebKitGTK, GTK a související knihovny z Ubuntu 22.04 (převážně LGPL 2.1+). Jejich licence jsou uvnitř balíčku v usr/share/doc, zdrojové kódy na https://packages.ubuntu.com/jammy/.
 GeoNames (názvy a poloha míst): CC BY 4.0, https://www.geonames.org
 Natural Earth (podklad mapy): volné dílo, https://www.naturalearthdata.com
+OpenStreetMap (ulice na mapě, stahují se při přiblížení): © přispěvatelé OpenStreetMap, ODbL, https://www.openstreetmap.org/copyright
+OpenMapTiles (podoba dat s ulicemi): © OpenMapTiles, CC BY 4.0, https://openmaptiles.org
 
 ========================================================================
 Microsoft WebView2 Loader
