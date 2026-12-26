@@ -1,4 +1,4 @@
-// Map of the places where photos were taken. From afar it is drawn from bundled data, streets are downloaded when zoomed in.
+// Map of the places where photos were taken. From afar it is drawn from bundled data, a detailed one is downloaded when zoomed in.
 import { $, call, foto, h, icon, num, tile } from './lib.js'
 import { idsN, isVideo, mediaN } from './video.js'
 import { FROM, createStreets } from './streets.js'
@@ -20,9 +20,11 @@ const canvas = h('canvas', { 'aria-hidden': 'true' }), ctx = canvas.getContext('
 const marks = h('div', { id: 'marks' })
 const stage = h('div', { id: 'mapview', tabIndex: 0, role: 'group', 'aria-label': 'Mapa fotek a videí. Šipkami ji posunete, klávesami plus a minus přiblížíte a oddálíte, klávesa Home ukáže všechno.' }, canvas, marks)
 const tip = h('div', { id: 'maptip', hidden: true })
-const legend = h('div', { id: 'maplegend' }, h('i'), h('span', 'Kde svítí nejvíc, tam je toho nejvíc. Kliknutím to ukážete.'))
+const legend = h('div', { id: 'maplegend' }, h('i'), h('span', 'Kliknutím na barevné místo ukážete, co je odtud.'))
 const note = h('div', { id: 'mapnote' }), scale = h('div', { id: 'mapscale', 'aria-hidden': 'true' })
-const fail = h('div', { id: 'mapfail', hidden: true }, 'Ulice se teď nepodařilo načíst')
+// What the colours of the heat mean, from one photo to the fullest place.
+const range = h('div', { id: 'maprange', hidden: true, 'aria-hidden': 'true' }, h('b'), h('i'), h('div'))
+const fail = h('div', { id: 'mapfail', hidden: true }, 'Podrobnější mapu se teď nepodařilo načíst')
 const source = id => () => call('map_source', { id })
 const credit = h('div', { id: 'mapcredit', hidden: true }, h('button', { onclick: source(0) }, '© přispěvatelé OpenStreetMap'), h('button', { onclick: source(1) }, '© OpenMapTiles'))
 const show = h('button.primary', { id: 'mapshow', hidden: true, onclick: () => { const m = photos.inside(box()); if (m.length) on.area([box()], photos.near(m)) } })
@@ -30,7 +32,7 @@ const zoomIn = h('button', { 'aria-label': 'Přiblížit', title: 'Přiblížit'
 const zoomOut = h('button', { 'aria-label': 'Oddálit', title: 'Oddálit', onclick: () => step(-1) }, icon('minus'))
 const all = h('button.second', { id: 'mapall', onclick: () => { touched = false; fit(true) } }, icon('globe'), 'Ukázat všechny')
 const empty = h('div', { id: 'mapempty', hidden: true })
-root.append(stage, tip, legend, h('div', { id: 'mapzoom' }, zoomIn, zoomOut), all, h('div', { id: 'mapfoot' }, note, fail, show, scale), credit, empty)
+root.append(stage, tip, legend, h('div', { id: 'mapzoom' }, zoomIn, zoomOut), all, h('div', { id: 'mapfoot' }, note, fail, show, scale, range), credit, empty)
 const STREET = () => `600 12px ${font}`
 const streets = createStreets({ load: tile, want: tiles => call('streets', { tiles }), changed: () => redraw(), measure: name => { ctx.font = STREET(); return ctx.measureText(name).width } })
 
@@ -47,6 +49,8 @@ export function setMap(data, state, handlers) {
   const noPlace = state.videos - photos.photos.filter(p => isVideo(p[0])).length, what = state.any ? 'fotky a videa' : 'fotky'
   empty.hidden = photos.n > 0
   legend.hidden = show.hidden = all.hidden = !photos.n
+  if (!photos.n) range.hidden = true
+  range.firstChild.textContent = `${state.any ? 'Fotek a videí' : 'Fotek'} na jednom místě`
   note.hidden = !photos.n || !without && !state.scanning
   note.textContent = state.scanning ? `Ještě zjišťuji, kde ${state.any ? 'to vzniklo' : 'fotky vznikly'}…` : `Bez polohy: ${mediaN(without - noPlace, noPlace)}`
   if (!photos.n) empty.replaceChildren(icon('pin'), ...state.scanning && state.total
@@ -162,7 +166,7 @@ function tick(now) {
   const s = size()
   drawPlate(s)
   const still = !move && !fingers.size && !pinching, zooming = pinching || fingers.size > 1 || !!move && Math.abs((move.zooming ? aim : move.to ?? z) - z) > .001
-  const painting = streets.draw(ctx, { cx, cy, z, w, h: hh, dpr, colors, zooming, still, strength: smooth(FROM, FROM + 1, z), now, calm: calm.matches })
+  const painting = streets.draw(ctx, { cx, cy, z, w, h: hh, dpr, colors, zooming, still, strength: smooth(FROM, FROM + 1.8, z), now, calm: calm.matches })
   if (credit.hidden === streets.drawn) { credit.hidden = !streets.drawn; root.classList.toggle('streets', streets.drawn) }
   drawHeat(s)
   const taken = placeMarks(s, dt), fading = drawLabels(s, dt, [...panels, ...taken])
@@ -186,10 +190,11 @@ function atRest() {
   const length = [5, 2, 1].map(k => k * 10 ** Math.floor(Math.log10(most))).find(v => v <= most)
   scale.textContent = length >= 1000 ? `${num(length / 1000)} km` : `${num(length)} m`
   scale.style.width = length / metre + 'px'
+  drawRange()
   const { failed, fresh } = streets.rest(cx, cy, z, w, hh)
   fail.hidden = !failed
   const r = root.getBoundingClientRect(), old = String(panels)
-  panels = [legend, zoomIn.parentNode, all, note, fail, show, scale, credit].filter(e => !e.hidden && (e !== legend || z < near)).map(e => { const b = e.getBoundingClientRect(); return [b.left - r.left - 4, b.top - r.top - 4, b.right - r.left + 4, b.bottom - r.top + 4] })
+  panels = [legend, zoomIn.parentNode, all, note, fail, show, scale, range, credit].filter(e => !e.hidden && (e !== legend || z < near)).map(e => { const b = e.getBoundingClientRect(); return [b.left - r.left - 4, b.top - r.top - 4, b.right - r.left + 4, b.bottom - r.top + 4] })
   if (fresh || String(panels) !== old) redraw()
   fetchCovers(); fetchTowns()
 }
@@ -250,8 +255,30 @@ function makePalette() {
     for (let c = 0; c < 4; c++) bytes[i * 4 + c] = a[c + 1] + (b[c + 1] - a[c + 1]) * k
   }
 }
+const strengthOfHeat = () => z < near ? 1 : 1 - .62 * smooth(near, near + 1, z) - .38 * smooth(near + 2, near + 4, z)
+/** On a logarithmic scale one photo is still visible next to a place with thousands. */
+const warmth = (d, top) => Math.min(1, (Math.log(1 + 4 * d) / top) ** 1.3)
+/** Photos in the fullest place of the whole world, not of the view, so colours do not change while moving. Smooth between levels. */
+function fullest() {
+  const level = Math.floor(z), most = l => Math.log(1 + 4 * photos.cells(l).most)
+  return most(level + 2) + (most(level + 3) - most(level + 2)) * (z - level)
+}
+function drawRange() {
+  const most = fullest(), top = Math.max(3, most), count = v => (Math.exp(v) - 1) / 4, strength = strengthOfHeat()
+  // Closer the pictures say the numbers, and single photos everywhere have a single colour.
+  range.hidden = !photos.n || strength < .5 || count(most) < 1.5
+  if (range.hidden) return
+  const from = warmth(1, top), to = warmth(count(most), top), at = i => from + (to - from) * i
+  const round = v => { const k = 10 ** Math.max(0, Math.floor(Math.log10(v)) - 1); return Math.round(v / k) * k }
+  const end = round(count(most)), half = round(count(top * at(.5) ** (1 / 1.3)))
+  const more = photos.groups(Math.floor(z) + 2)[0].n > end * 1.1 ? ' a víc' : '' // places close together shine as one
+  range.lastChild.replaceChildren(...[1, half > 1 && half < end && half, end].map((v, i) => h('span', v ? num(v) + (i === 2 ? more : '') : '')))
+  if (!palette) makePalette()
+  const bytes = new Uint8Array(palette.buffer), color = t => { const i = (t * 255 | 0) * 4; return `rgba(${bytes[i]}, ${bytes[i + 1]}, ${bytes[i + 2]}, ${bytes[i + 3] / 255 * strength})` }
+  range.children[1].style.backgroundImage = `linear-gradient(to right, ${Array.from({ length: 13 }, (_, i) => color(at(i / 12)))})`
+}
 function drawHeat(s) {
-  const strength = z < near ? 1 : 1 - .62 * smooth(near, near + 1, z) - .38 * smooth(near + 2, near + 4, z)
+  const strength = strengthOfHeat()
   if (!photos.n || strength <= 0) return
   if (!palette) makePalette()
   const gw = Math.ceil(w / HEAT_CELL), gh = Math.ceil(hh / HEAT_CELL), level = Math.floor(z)
@@ -259,13 +286,11 @@ function drawHeat(s) {
   const v = { size: s / HEAT_CELL, left: (cx * s - w / 2) / HEAT_CELL, top: (cy * s - hh / 2) / HEAT_CELL }
   const { buf, a, W, r } = heat(photos.cells(level + 4), v, gw, gh, 2.7, buffer)
   buffer = buf
-  // On a logarithmic scale one photo is still visible next to a place with thousands.
-  // The scale follows the fullest place in the whole world, not in the view, so colours do not change while moving.
-  const most = l => Math.log(1 + 4 * photos.cells(l).most), top = Math.max(3, most(level + 2) + (most(level + 3) - most(level + 2)) * (z - level))
+  const top = Math.max(3, fullest())
   const g = glow.getContext('2d'), image = g.createImageData(gw, gh), out = new Uint32Array(image.data.buffer)
   for (let j = 0, o = 0; j < gh; j++) for (let i = 0, p = (j + r) * W + r; i < gw; i++, o++, p++) {
     const d = a[p]
-    if (d > .001) out[o] = palette[Math.min(255, (Math.log(1 + 4 * d) / top) ** 1.3 * 255) | 0]
+    if (d > .001) out[o] = palette[warmth(d, top) * 255 | 0]
   }
   g.putImageData(image, 0, 0)
   ctx.globalAlpha = strength

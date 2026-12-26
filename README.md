@@ -10,9 +10,9 @@
 - **Najde fotky a videa sám.** Projde celý počítač i připojené disky, nebo jen složky, které vyberete. Nové, přesunuté a smazané soubory pozná hned.
 - **Navrhuje štítky** podle složky, místa a měsíce focení. Místo pozná bez internetu a pojmenuje ho česky.
 - **Uklidí duplicitní fotky.** Najde fotky, které máte víckrát a jsou úplně stejné, a přebytečné kopie na jedno kliknutí přesune do Koše. Jedna vždycky zůstane.
-- **Ukáže fotky na mapě.** Uvidíte, kde jste fotili nejvíc, a kliknutím na místo se dostanete k fotkám odtud. Zblízka jsou na mapě i ulice.
+- **Ukáže fotky na mapě.** Uvidíte, kde jste fotili nejvíc, a kliknutím na místo se dostanete k fotkám odtud. Po přiblížení přibudou silnice a pak i ulice.
 - **Rychle najde i staré fotky.** Vpravo je časová osa s roky a měsíci, stačí kliknout nebo táhnout.
-- **Bez vás na fotky nesahá.** Neupravuje je a nikam je neposílá. Z internetu se stahují jen ulice, když mapu přiblížíte. Jejich poskytovatel přitom vidí, jaké místo si prohlížíte. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
+- **Bez vás na fotky nesahá.** Neupravuje je a nikam je neposílá. Z internetu se stahuje jen podrobnější mapa, když je na ní vidět několik zemí nebo menší kus světa. Její poskytovatel přitom vidí, jaké místo si prohlížíte. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
 - **Aktualizuje se jedním kliknutím.** Jednou denně se podívá na GitHub, jestli nevyšla nová verze. Nic o vás ani o fotkách přitom neposílá a v Nápovědě to jde vypnout.
 - **Zobrazí i fotky z iPhonu (HEIC) a RAW** bez doplňků do systému.
 - **Přehraje videa** přímo v okně. Co okno neumí, otevře v přehrávači, který máte v počítači.
@@ -49,12 +49,12 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 | `src-tauri/src/video.rs` | údaje z hlavičky videa, jeho náhled a posílání po částech do přehrávače |
 | `src-tauri/src/raw.rs` | hotový náhled a údaje ze souborů RAW |
 | `src-tauri/src/places.rs` | souřadnice na název města, města pro mapu |
-| `src-tauri/src/streets.rs` | stahování a cache ulic pro mapu |
+| `src-tauri/src/streets.rs` | stahování a cache podrobné mapy |
 | `src-tauri/src/update.rs` | stažení, ověření a výměna za novou verzi |
 | `src-tauri/src/rules.rs` | co je fotka a video, co se přeskakuje, návrh štítku podle složky |
 
 - **Cache.** Fotka se stejnou cestou, velikostí a časem se znovu nečte. Změny hlásí systém, pro jistotu se vše projde při spuštění a pak každých 30 minut.
-- **Mapa.** Podklad pro pohled z dálky je v `ui/map.bin`, vyrábí ho `tools/make_map.py` a názvy měst jsou z `places.tsv`. Ulice od přiblížení 10 jsou vektorové dlaždice z [OpenFreeMap](https://openfreemap.org). Stahuje je jádro, jen pro to, co je právě vidět, a nechává si nejvýš 200 MB ve složce `streets`. Posílá se číslo dlaždice a `Suplik/<verze>`. Vybraná oblast je součást filtru v jádru.
+- **Mapa.** Podklad pro pohled z dálky je v `ui/map.bin`, vyrábí ho `tools/make_map.py` a názvy měst jsou z `places.tsv`. Od přiblížení 5 se přes něj kreslí dálnice a od 7,5 ho celý nahradí podrobná mapa. Obojí jsou vektorové dlaždice z [OpenFreeMap](https://openfreemap.org). Stahuje je jádro, jen pro to, co je právě vidět, a nechává si nejvýš 200 MB ve složce `streets`. Posílá se číslo dlaždice a `Suplik/<verze>`. Vybraná oblast je součást filtru v jádru.
 - **Přesuny.** Přesunutá fotka se pozná podle velikosti a času, takže jí štítky zůstanou.
 - **Otočení.** Je uložené v databázi u fotky, soubor zůstává beze změny. Okno si o otočenou fotku řekne adresou. JPEG se jen označí jinou orientací, ostatní formáty se překódují. Náhledy jsou na disku neotočené.
 - **Duplicity.** Porovnávají se jen stejně velké soubory: nejdřív prvních 16 kB, celý obsah až při shodě. Otisky zůstávají v databázi. Těsně před smazáním se kopie znovu porovná bajt po bajtu s tou, která zůstane.
