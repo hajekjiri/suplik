@@ -1,5 +1,6 @@
 //! Keeps the cache in sync with the disk: a fast differential scan plus live change watching.
 use crate::db::{Db, Known, Rec, is_gone};
+use crate::duplicates::Copies;
 use crate::{disks, meta, rules::Rules};
 use notify::{RecursiveMode, Watcher};
 use rayon::prelude::*;
@@ -19,6 +20,7 @@ pub struct Library {
     ui: Mutex<Db>,
     files: Mutex<Db>,
     pub rules: Rules,
+    pub copies: Copies,
     progress: Mutex<Progress>,
     rev: AtomicU64,
     roots: Mutex<Vec<String>>,
@@ -33,8 +35,8 @@ pub fn threads() -> usize { std::thread::available_parallelism().map_or(4, |n| n
 enum Found { Same(i64), New(Rec) }
 
 impl Library {
-    pub fn new(db: Db, ui: Db, files: Db, rules: Rules) -> Arc<Self> {
-        Arc::new(Self { db: Mutex::new(db), ui: Mutex::new(ui), files: Mutex::new(files), rules, progress: Default::default(), rev: AtomicU64::new(1), roots: Default::default(), wake: Default::default(), closed: AtomicBool::new(false) })
+    pub fn new(db: Db, ui: Db, files: Db, copies: Db, rules: Rules) -> Arc<Self> {
+        Arc::new(Self { db: Mutex::new(db), ui: Mutex::new(ui), files: Mutex::new(files), copies: Copies::new(copies), rules, progress: Default::default(), rev: AtomicU64::new(1), roots: Default::default(), wake: Default::default(), closed: AtomicBool::new(false) })
     }
     pub fn db(&self) -> MutexGuard<'_, Db> { self.db.lock().unwrap_or_else(|e| e.into_inner()) }
     /// The window and the thumbnails read through their own connections, so neither waits for writes or for the other.
@@ -44,7 +46,7 @@ impl Library {
     pub fn touch(&self) { self.rev.fetch_add(1, Relaxed); }
     pub fn progress(&self) -> Progress { self.progress.lock().unwrap().clone() }
     pub fn close(&self) { self.closed.store(true, Relaxed); self.rescan() }
-    fn is_closed(&self) -> bool { self.closed.load(Relaxed) }
+    pub(crate) fn is_closed(&self) -> bool { self.closed.load(Relaxed) }
 
     pub fn configured(&self) -> bool { self.whole() || !self.folders().is_empty() }
     pub fn whole(&self) -> bool { self.db().get("whole").unwrap_or(false) }
@@ -77,6 +79,8 @@ impl Library {
         std::thread::spawn(move || lib.events_loop(ev_rx));
         let lib = self.clone();
         std::thread::spawn(move || lib.scan_loop(wake_rx, ev_tx));
+        let lib = self.clone();
+        std::thread::spawn(move || lib.copies_loop());
     }
     fn scan_loop(self: Arc<Self>, wake: mpsc::Receiver<()>, events: mpsc::Sender<Option<String>>) {
         let lib = self.clone();
@@ -160,7 +164,11 @@ impl Library {
     /// Removes files using `how` and returns the ids of those still on disk.
     /// The record and its tags stay in the database, so a photo restored from the trash comes back with them.
     pub fn remove(&self, ids: &[i64], how: impl Fn(&[PathBuf])) -> rusqlite::Result<Vec<i64>> {
-        let files: Vec<(i64, PathBuf)> = { let db = self.files(); ids.iter().filter_map(|id| Some((*id, db.file(*id)?.path.into()))).collect() };
+        let _alone = self.copies.deleting();
+        let files = { let db = self.files(); ids.iter().filter_map(|id| Some((*id, db.file(*id)?.path.into()))).collect() };
+        self.remove_files(files, how)
+    }
+    pub(crate) fn remove_files(&self, files: Vec<(i64, PathBuf)>, how: impl Fn(&[PathBuf])) -> rusqlite::Result<Vec<i64>> {
         for part in files.chunks(100) { how(&part.iter().map(|f| f.1.clone()).collect::<Vec<_>>()) }
         let (gone, left): (Vec<_>, Vec<_>) = files.iter().partition(|(_, p)| std::fs::symlink_metadata(p).is_err_and(|e| is_gone(&e)));
         self.db().mark_missing(&gone.iter().map(|f| f.0).collect::<Vec<_>>())?;
@@ -259,22 +267,22 @@ impl Library {
         done
     }
 }
-fn mtime(m: &Metadata) -> i64 {
+pub(crate) fn mtime(m: &Metadata) -> i64 {
     m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as i64)
 }
 /// A cloud-only file (OneDrive, iCloud). It must not be read, that would start a download.
 #[cfg(windows)]
-fn offline(m: &Metadata) -> bool {
+pub(crate) fn offline(m: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     m.file_attributes() & (0x1000 | 0x40000 | 0x400000) != 0
 }
 #[cfg(target_os = "macos")]
-fn offline(m: &Metadata) -> bool {
+pub(crate) fn offline(m: &Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
     m.st_flags() & 0x4000_0000 != 0
 }
 #[cfg(not(any(windows, target_os = "macos")))]
-fn offline(_: &Metadata) -> bool { false }
+pub(crate) fn offline(_: &Metadata) -> bool { false }
 
 fn record(path: String, m: &Metadata) -> Rec {
     let offline = offline(m);

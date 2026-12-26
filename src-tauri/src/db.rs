@@ -54,10 +54,10 @@ pub struct Done { pub n: usize, pub name: String }
 
 enum Undo { Tagged(i64, Vec<i64>), Untagged(i64, Vec<i64>), Dismissed(String, Vec<i64>) }
 
-pub struct Db { con: Connection, rules: Rules, undo: Vec<Undo> }
+pub struct Db { pub(crate) con: Connection, rules: Rules, undo: Vec<Undo> }
 
 fn ids_json(ids: &[i64]) -> String { serde_json::to_string(ids).unwrap() }
-fn version(size: i64, mtime: i64) -> String { format!("{mtime:x}-{size:x}") }
+pub(crate) fn version(size: i64, mtime: i64) -> String { format!("{mtime:x}-{size:x}") }
 fn gone(p: &str) -> bool { std::fs::symlink_metadata(p).is_err_and(|e| is_gone(&e)) }
 pub fn is_gone(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
@@ -75,6 +75,7 @@ impl Db {
         let con = Connection::open(file)?;
         con.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
         con.execute_batch(SCHEMA)?;
+        con.execute_batch(crate::duplicates::SCHEMA)?;
         con.set_prepared_statement_cache_capacity(64);
         Ok(Self { con, rules, undo: vec![] })
     }
@@ -97,7 +98,7 @@ impl Db {
         self.con.execute("VACUUM INTO ?", [file.to_string_lossy()])?;
         Ok(())
     }
-    fn tx<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+    pub(crate) fn tx<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.con.execute_batch("BEGIN IMMEDIATE")?;
         let r = f(self);
         self.con.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
@@ -159,10 +160,13 @@ impl Db {
         let mut st = self.con.prepare_cached(&format!("SELECT {KNOWN} FROM photos WHERE size=? AND mtime=? AND id<>?"))?;
         let mut c: Vec<Known> = st.query_map(params![f.size, f.mtime, except], known)?.collect::<Result<_>>()?;
         c.retain(|r| gone(&r.path));
+        // What has just vanished goes before a copy that has been in the trash for a while.
+        if c.iter().any(|r| !r.missing) { c.retain(|r| !r.missing) }
         if c.len() > 1 {
             let name = self.rules.key(self.rules.name(&f.path));
             c.retain(|r| self.rules.key(self.rules.name(&r.path)) == name);
         }
+        if c.len() > 1 && let Some(id) = self.richest_copy(&c.iter().map(|r| r.id).collect::<Vec<_>>())? { c.retain(|r| r.id == id) }
         Ok(if c.len() == 1 { c.pop() } else { None })
     }
     pub fn present(&self) -> Result<Vec<(i64, String)>> {
@@ -275,6 +279,15 @@ impl Db {
             if n > 0 { db.remember(Undo::Untagged(tag, done)) }
             Ok(Done { n, name })
         })
+    }
+    /// Before a copy is deleted, the one that stays takes over its tags and dismissed suggestions; the deleted one keeps them too, in case it is restored.
+    /// Undoing an older step could take a tag from the copy that stays or give it to the deleted one, so those steps are forgotten.
+    pub fn copy_tags(&mut self, pairs: &[(i64, i64)]) -> Result<()> {
+        self.undo.clear();
+        self.tx(|db| pairs.iter().try_for_each(|(from, to)| {
+            db.con.prepare_cached("INSERT OR IGNORE INTO photo_tags SELECT ?2,tag_id FROM photo_tags WHERE photo_id=?1")?.execute([from, to])?;
+            db.con.prepare_cached("INSERT OR IGNORE INTO dismissed SELECT ?2,key FROM dismissed WHERE photo_id=?1")?.execute([from, to]).map(|_| ())
+        }))
     }
     fn open_with(&self, ids: &[i64], key: &str) -> Result<Vec<(i64, String)>> {
         self.con.prepare_cached(&format!("SELECT s.photo_id,min(s.name) FROM suggestions s WHERE s.photo_id IN (SELECT value FROM json_each(?)) AND s.key=? AND {OPEN} GROUP BY s.photo_id"))?

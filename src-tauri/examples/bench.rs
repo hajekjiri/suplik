@@ -10,6 +10,9 @@ fn main() {
     let t = Instant::now();
     let time = |what: &str, t: Instant| println!("{what}: {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     lib.scan().unwrap(); time("first scan", t);
+    let t = Instant::now(); lib.find_copies().unwrap(); time("duplicates, first time or after a restart", t);
+    let t = Instant::now(); lib.regroup().unwrap(); time("duplicates again", t);
+    let t = Instant::now(); let n = suplik::api::call(&lib, "copies", serde_json::json!({})).unwrap().to_string().len(); time(&format!("list of {:?}, {} kB", lib.copies.counts(), n / 1000), t);
     let t = Instant::now(); lib.scan().unwrap(); time("rescan without changes", t);
     let t = Instant::now(); let ids: Vec<i64> = lib.db().list(&Filter::default()).unwrap().iter().map(|r| r.0).collect(); time(&format!("list of {} photos", ids.len()), t);
     let t = Instant::now(); lib.db().overview().unwrap(); time("tag and suggestion overview", t);

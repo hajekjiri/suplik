@@ -1,5 +1,5 @@
 //! Dev server: the same UI and core in an ordinary browser. Listens on 127.0.0.1 only.
-//! SUPLIK_DATA=/path cargo run --example dev_server -- /dir/with/photos
+//! SUPLIK_DATA=/path [SUPLIK_PORT=4173] cargo run --example dev_server -- /dir/with/photos
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use suplik::{api, thumbs};
@@ -13,7 +13,7 @@ fn main() {
     lib.start();
     let pool = thumbs::Pool::start();
     thumbs::prepare(lib.clone(), data.join("thumbs"));
-    let server = Server::http("127.0.0.1:4173").unwrap();
+    let server = Server::http(format!("127.0.0.1:{}", std::env::var("SUPLIK_PORT").unwrap_or("4173".into()))).unwrap();
     for mut req in server.incoming_requests() {
         let (lib, dir, ui, pick) = (lib.clone(), data.join("thumbs"), ui.clone(), pick.clone());
         pool.push(move |late| {
