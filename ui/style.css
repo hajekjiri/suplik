@@ -96,7 +96,7 @@ h1, h2, h3, p { margin: 0; text-wrap: balance; }
 .tile.sel .check { opacity: 1; transform: none; background: var(--main); color: var(--main-ink); }
 .tile .strip { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 4px; pointer-events: none; }
 .mini { max-width: 100%; padding: 2px 9px; border-radius: 6px; font-size: 13px; font-weight: 650; background: var(--label); color: var(--label-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 1px 4px #0005; }
-.tile .len { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 5px; padding: 3px 9px 3px 7px; border-radius: 12px; background: #000a; color: #fff; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; } .tile .len svg { width: 11px; height: 11px; fill: currentColor; }
+:is(.tile, .shot) .len { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 5px; padding: 3px 9px 3px 7px; border-radius: 12px; background: #000a; color: #fff; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; } .len svg { width: 11px; height: 11px; fill: currentColor; }
 .tile.nostill .pic { background: linear-gradient(150deg, #35594f, #16302a); color: #dcebe4; } .tile.nostill .noimg svg { width: 38px; height: 38px; stroke-width: 1.6; opacity: .85; } .tile.nostill .noimg { padding: 34px 12px; max-width: 100%; font-weight: 600; }
 #empty { display: grid; justify-items: center; gap: 14px; padding: 12vh 20px; text-align: center; color: var(--soft); }
 #empty img { width: 120px; } #empty h3 { color: var(--ink); font-size: 22px; } #empty p { max-width: 44ch; }
