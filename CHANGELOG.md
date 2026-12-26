@@ -4,6 +4,12 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- Videa. Šuplík je najde stejně jako fotky, zařadí je mezi ně podle data a jdou popsat štítky, vyhledat i smazat do Koše. Vlevo přibyla položka Videa.
+- Přehrávání videí přímo v Šuplíku. Když některé přehrát neumí, otevře ho tlačítkem v přehrávači, který máte v počítači.
+- Živé fotky z iPhonu se ukážou jednou a tlačítkem Živá fotka se rozhýbou. Při mazání Šuplík upozorní, že do Koše půjde i jejich krátké video.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added

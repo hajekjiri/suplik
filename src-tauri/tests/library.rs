@@ -280,3 +280,121 @@ fn trash_really_holds_the_file() {
         assert_eq!(all(&e.lib), [id]);
     }
 }
+
+// ---------- videos ----------
+fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> { [&(body.len() as u32 + 8).to_be_bytes(), &kind[..], body].concat() }
+/// The smallest MOV that says when it was created (UTC) and how long it is.
+fn video(p: &Path, utc: i64, ms: u32, seed: u8) {
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let head = [&[0; 4][..], &((utc + 2_082_844_800) as u32).to_be_bytes(), &[0; 4], &1000u32.to_be_bytes(), &ms.to_be_bytes(), &[0; 80]].concat();
+    fs::write(p, [atom(b"ftyp", b"qt  \0\0\0\0"), atom(b"mdat", &vec![seed; 3000 + seed as usize]), atom(b"moov", &atom(b"mvhd", &head))].concat()).unwrap();
+}
+fn json(v: impl serde::Serialize) -> serde_json::Value { serde_json::to_value(v).unwrap() }
+#[test]
+fn videos_live_among_photos() {
+    let e = env();
+    photo(&e.root.join("Svatba/a.jpg"), 1);
+    video(&e.root.join("Svatba/b.MP4"), 1_720_974_605, 42_000, 1);
+    fs::write(e.root.join("Svatba/module.ts"), "export {}").unwrap();
+    fs::write(e.root.join("Svatba/broken.avi"), "not a video").unwrap();
+    e.lib.scan().unwrap();
+    assert_eq!(all(&e.lib).len(), 3);
+    let v = find(&e.lib, "b.mp4");
+    let only: Vec<i64> = e.lib.db().list(&Filter { videos: true, ..Default::default() }).unwrap().iter().map(|r| r.0).collect();
+    assert!(only.len() == 2 && only.contains(&v[0]));
+    assert_eq!(find(&e.lib, "video").len(), 2);
+    let o = json(e.lib.db().overview().unwrap());
+    assert_eq!((&o["total"], &o["videos"], &o["untagged"]), (&json(3), &json(2), &json(3)));
+    let d = &json(e.lib.db().details(&v).unwrap())[0];
+    assert_eq!((&d["video"]["ms"], &d["taken"]), (&json(42_000), &json(suplik::video::local(1_720_974_605))));
+    assert!(d["suggestions"].as_array().unwrap().iter().any(|s| s["name"] == "Červenec 2024"));
+    // tags survive a move, just like with photos
+    e.lib.db().add_tag(&v, "Tanec").unwrap();
+    fs::rename(e.root.join("Svatba/b.MP4"), e.root.join("prvni.mp4")).unwrap();
+    e.lib.scan().unwrap();
+    assert_eq!(find(&e.lib, "prvni"), v);
+    assert_eq!(find(&e.lib, "tanec"), v);
+    assert_eq!(e.lib.remove(&v, |files| for f in files { fs::remove_file(f).unwrap() }).unwrap(), [0i64; 0]);
+    assert_eq!(json(e.lib.db().overview().unwrap())["videos"], 1);
+}
+#[test]
+fn live_photo_is_shown_once_and_deleted_whole() {
+    let e = env();
+    photo(&e.root.join("IMG_1.JPG"), 1);
+    video(&e.root.join("IMG_1.MOV"), 1_720_974_605, 2900, 1);
+    photo(&e.root.join("IMG_2.JPG"), 2);
+    video(&e.root.join("IMG_2.MOV"), 1_720_974_605, 60_000, 2); // too long, a video of its own
+    photo(&e.root.join("IMG_3.png"), 3);
+    video(&e.root.join("IMG_3.MOV"), 1_720_974_605, 2900, 3); // a screenshot is not a live photo
+    video(&e.root.join("IMG_4.MOV"), 1_720_974_605, 2900, 4); // no photo at all
+    e.lib.scan().unwrap();
+    assert_eq!(all(&e.lib).len(), 6);
+    let o = json(e.lib.db().overview().unwrap());
+    assert_eq!((&o["total"], &o["videos"]), (&json(6), &json(3)));
+    let p = find(&e.lib, "IMG_1");
+    assert_eq!(p.len(), 1);
+    let live = json(e.lib.db().details(&p).unwrap())[0]["live"].as_i64().unwrap();
+    let shown = all(&e.lib);
+    assert_eq!(e.lib.db().live(&shown).unwrap(), [live]);
+    assert_eq!(suplik::video::play(&e.lib, &format!("/play/{live}"), None).status, 200);
+
+    // Deleting removes only the ids it was given; without its photo the video shows up by itself.
+    e.lib.remove(&p, |files| { assert_eq!(files.len(), 1); fs::rename(&files[0], e.data.join("bin.jpg")).unwrap() }).unwrap();
+    assert!(e.root.join("IMG_1.MOV").exists());
+    assert_eq!(find(&e.lib, "IMG_1"), [live]);
+    fs::rename(e.data.join("bin.jpg"), e.root.join("IMG_1.JPG")).unwrap();
+    // With a second photo of the same name the video stays until the last of them goes.
+    photo(&e.root.join("IMG_1.jpeg"), 9);
+    e.lib.scan().unwrap();
+    let both = find(&e.lib, "IMG_1");
+    assert_eq!(both.len(), 2);
+    assert!(e.lib.db().live(&both[..1]).unwrap().is_empty());
+    assert_eq!(e.lib.db().live(&both).unwrap(), [live]);
+}
+#[test]
+fn plays_pieces_of_known_videos_only() {
+    use suplik::video::{CHUNK, play};
+    let e = env();
+    photo(&e.root.join("a.jpg"), 1);
+    let bytes: Vec<u8> = (0..CHUNK * 2 + 100).map(|i| (i % 251) as u8).collect();
+    fs::write(e.root.join("b.mp4"), &bytes).unwrap();
+    e.lib.scan().unwrap();
+    let (a, b) = (find(&e.lib, "a.jpg")[0], find(&e.lib, "b.mp4")[0]);
+    let get = |r: Option<&str>| { let p = play(&e.lib, &format!("/play/{b}"), r); (p.status, p.range.unwrap_or_default(), p.body) };
+    let len = bytes.len();
+    assert_eq!(get(Some("bytes=0-1")), (206, format!("bytes 0-1/{len}"), bytes[..2].to_vec()));
+    assert_eq!(get(Some("bytes=100-")), (206, format!("bytes 100-{}/{len}", CHUNK + 99), bytes[100..CHUNK as usize + 100].to_vec()));
+    assert_eq!(get(Some("bytes=-7")), (206, format!("bytes {}-{}/{len}", len - 7, len - 1), bytes[len - 7..].to_vec()));
+    assert_eq!(get(None).2.len(), CHUNK as usize); // never the whole file
+    assert_eq!(get(Some(&format!("bytes={len}-"))), (416, format!("bytes */{len}"), vec![]));
+    for bad in [format!("/play/{a}"), "/play/999".into(), "/play/../a".into(), "/play/".into(), format!("/thumb/{b}")] { assert_eq!(play(&e.lib, &bad, None).status, 404, "{bad}") }
+    fs::remove_file(e.root.join("b.mp4")).unwrap();
+    assert_eq!(get(None).0, 404);
+}
+/// A database written by version 1.0.0: nothing of it may change, videos are simply found.
+#[test]
+fn database_of_1_0_0_keeps_everything() {
+    let e = env();
+    photo(&e.root.join("Svatba/a.jpg"), 1);
+    video(&e.root.join("Svatba/b.mov"), 1_720_974_605, 42_000, 1);
+    let data = e.data.with_file_name("old");
+    fs::create_dir_all(&data).unwrap();
+    let file = data.join("suplik.db");
+    let con = rusqlite::Connection::open(&file).unwrap();
+    con.execute_batch(include_str!("data/schema-1.0.0.sql")).unwrap();
+    let (a, m) = (e.root.join("Svatba/a.jpg"), fs::metadata(e.root.join("Svatba/a.jpg")).unwrap());
+    let mtime = m.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as i64;
+    let key = Rules::new(suplik::rules::this_os(), "").key(a.to_str().unwrap());
+    con.execute("INSERT INTO photos(id,path,key,name,search,size,mtime,offline,sort) VALUES(77,?,?,'a.jpg','a.jpg',?,?,0,5)", rusqlite::params![a.to_str(), key, m.len() as i64, mtime]).unwrap();
+    con.execute_batch("INSERT INTO tags VALUES(3,'Moře','more',1); INSERT INTO photo_tags VALUES(77,3); INSERT INTO suggestions VALUES(77,0,'Svatba','svatba'); INSERT INTO dismissed VALUES(77,'svatba');").unwrap();
+    con.execute("INSERT INTO settings VALUES('folders',?),('min_size','0'),('onboarded','true')", [serde_json::to_string(&[e.root.to_str()]).unwrap()]).unwrap();
+    drop(con);
+    let lib = suplik::open(&data, "/nowhere").unwrap();
+    lib.scan().unwrap();
+    assert_eq!(all(&lib).len(), 2);
+    assert_eq!(find(&lib, "moře"), [77]);
+    let d = json(lib.ui().details(&[77]).unwrap());
+    assert_eq!((&d[0]["tags"][0]["name"], &d[0]["suggestions"]), (&json("Moře"), &json([0; 0])));
+    assert_eq!(json(lib.ui().overview().unwrap())["videos"], 1);
+    assert_eq!(lib.files().file(77).unwrap().path, a.to_str().unwrap());
+}

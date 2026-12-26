@@ -1,12 +1,13 @@
-import { $, call, closeDialog, fold, foto, h, icon, monthName, num, openDialog, photosN, plural, toast } from './lib.js'
+import { $, call, closeDialog, fold, foto, h, icon, monthName, num, openDialog, plural, toast } from './lib.js'
 import { startGuide, startTour } from './guide.js'
 import * as update from './update.js'
+import { fromN, idsN, isVideo, learn, length, mediaN, player, someN, videosN } from './video.js'
 
 const KINDS = [['folder', 'Podle složek'], ['pin', 'Podle místa'], ['calendar', 'Podle data']]
 const KIND_ICON = ['folder', 'pin', 'calendar']
 const cmdKey = e => e.metaKey || e.ctrlKey
 let state, items = [], rows = [], cols = 1, cell = 200, rev = 0, last = 0
-let filter = { tags: [], suggestion: '', untagged: false, text: '' }
+let filter = { tags: [], suggestion: '', untagged: false, videos: false, text: '' }
 const selected = new Set()
 let anchor = -1, focusAt = -1
 let details = new Map(), tiles = new Map(), waiting = new Set()
@@ -24,6 +25,7 @@ function refresh() {
       again = false
       const [s, l] = await Promise.all([call('state'), call('list', { filter })])
       state = s; items = l; last = Date.now()
+      learn(l.filter(r => r[2]).map(r => r[0]))
       if (filter.tags.some(t => !s.overview.tags.some(x => x.id === t))) { filter.tags = []; again = true; continue }
       const alive = new Set(l.map(r => r[0]))
       for (const id of selected) if (!alive.has(id)) selected.delete(id)
@@ -38,13 +40,13 @@ async function poll() {
     const p = await call('poll')
     const g = p.progress
     $('status').classList.toggle('up', g.scanning && $('guide').hidden)
-    if (g.scanning) $('status').replaceChildren(h('b', g.found ? `Nalezeno: ${photosN(g.found)}` : 'Hledám fotky…'), h('small', g.folder))
+    if (g.scanning) $('status').replaceChildren(h('b', g.found ? `Nalezeno: ${mediaN(g.found - g.videos, g.videos)}` : 'Hledám fotky a videa…'), h('small', g.folder))
     if (p.rev !== rev && (!g.scanning || Date.now() - last > 1500)) { rev = p.rev; await refresh() }
   } catch (e) { console.error(e) }
   setTimeout(poll, 600)
 }
 function setFilter(f) {
-  filter = { tags: [], suggestion: '', untagged: false, text: '', ...f }
+  filter = { tags: [], suggestion: '', untagged: false, videos: false, text: '', ...f }
   if (!filter.text) $('search').value = ''
   selected.clear(); anchor = focusAt = -1
   $('scroller').scrollTop = 0
@@ -52,15 +54,17 @@ function setFilter(f) {
 }
 
 // ---------- sidebar ----------
+const everything = () => state.overview.videos ? 'Fotky a videa' : 'Všechny fotky'
 function drawer(cls, ic, name, n, on, click) {
   return h('button.drawer' + cls + (on ? '.on' : ''), { onclick: click, title: name, 'aria-pressed': String(on) }, icon(ic), h('span', name), h('span.n', num(n)))
 }
 function drawSide() {
   const o = state.overview, top = $('side').scrollTop
-  const none = !filter.tags.length && !filter.suggestion && !filter.untagged
+  const none = !filter.tags.length && !filter.suggestion && !filter.untagged && !filter.videos
   const kids = [
     ...updateCard(),
-    drawer('', 'photos', 'Všechny fotky', o.total, none && !filter.text, () => setFilter({})),
+    drawer('', 'photos', everything(), o.total, none && !filter.text, () => setFilter({})),
+    ...(o.videos || filter.videos ? [drawer('', 'film', 'Videa', o.videos, filter.videos, () => setFilter({ videos: !filter.videos }))] : []),
     drawer('', 'empty', 'Bez štítku', o.untagged, filter.untagged, () => setFilter({ untagged: true })),
     h('h2', 'Štítky')
   ]
@@ -132,19 +136,19 @@ async function checkNow(e) {
 const allIds = () => items.map(r => r[0])
 function drawHeading() {
   const o = state.overview, kids = []
-  const count = h('span.count', photosN(items.length))
+  const count = h('span.count', idsN(allIds()))
   if (filter.suggestion) {
     const s = o.suggestions.find(s => s.key === filter.suggestion)
     const name = s?.name ?? ''
     if (!s) return void setFilter({})
     kids.push(h('h2', `Patří sem štítek „${name}“?`), count,
-      h('button.primary', { onclick: guard(async () => { tagged(await call('accept', { ids: allIds(), key: s.key })); await setFilter({}) }) }, icon('check'), items.length === 1 ? 'Ano, přidat' : `Ano, přidat všem (${num(items.length)})`),
+      h('button.primary', { onclick: guard(async () => { const ids = allIds(); tagged(await call('accept', { ids, key: s.key }), ids); await setFilter({}) }) }, icon('check'), items.length === 1 ? 'Ano, přidat' : `Ano, přidat všem (${num(items.length)})`),
       h('button.second', { onclick: guard(async () => { const r = await call('dismiss', { ids: allIds(), key: s.key }); toast(`Návrh „${r.name}“ už se nebude ukazovat.`, undo); await setFilter({}) }) }, 'Ne, nenabízet'))
   } else if (filter.tags.length) {
     const tags = filter.tags.map(id => o.tags.find(t => t.id === id))
     kids.push(h('h2', tags.map(t => t.name).join(' + ')), count)
     if (tags.length === 1) kids.push(h('button.plain', { onclick: () => renameTag(tags[0]) }, 'Přejmenovat'), h('button.plain.danger', { onclick: () => deleteTag(tags[0]) }, 'Smazat štítek'))
-  } else kids.push(h('h2', filter.text ? `Hledání: ${filter.text}` : filter.untagged ? 'Fotky bez štítku' : 'Všechny fotky'), count)
+  } else kids.push(h('h2', filter.text ? `Hledání: ${filter.text}` : filter.untagged ? (o.videos ? 'Bez štítku' : 'Fotky bez štítku') : filter.videos ? 'Videa' : everything()), count)
   if (items.length && !filter.suggestion) kids.push(h('button.plain', { onclick: () => { allIds().forEach(i => selected.add(i)); selectionChanged() } }, 'Vybrat vše'))
   $('heading').replaceChildren(...kids)
 
@@ -152,8 +156,8 @@ function drawHeading() {
   e.hidden = items.length > 0
   if (items.length) return
   const logo = h('img', { src: 'logo.svg', alt: '' })
-  if (o.total) e.replaceChildren(logo, h('h3', filter.untagged ? 'Všechny fotky mají štítek' : 'Nic jsem nenašel'), h('p', filter.text ? 'Zkuste kratší slovo nebo jen jeho začátek.' : 'Tady zatím žádná fotka není.'), h('button.primary', { onclick: () => setFilter({}) }, 'Ukázat všechny fotky'))
-  else e.replaceChildren(logo, h('h3', 'Šuplík je zatím prázdný'), h('p', 'Vyberte, kde mám fotky hledat. Najdou se samy a budou se samy doplňovat.'), h('button.primary', { onclick: settings }, icon('folder'), 'Vybrat, kde hledat'))
+  if (o.total) e.replaceChildren(logo, h('h3', filter.untagged ? (o.videos ? 'Všechno má štítek' : 'Všechny fotky mají štítek') : 'Nic jsem nenašel'), h('p', filter.text ? 'Zkuste kratší slovo nebo jen jeho začátek.' : 'Tady zatím nic není.'), h('button.primary', { onclick: () => setFilter({}) }, 'Ukázat všechno'))
+  else e.replaceChildren(logo, h('h3', 'Šuplík je zatím prázdný'), h('p', 'Vyberte, kde mám hledat fotky a videa. Najdou se samy a budou se samy doplňovat.'), h('button.primary', { onclick: settings }, icon('folder'), 'Vybrat, kde hledat'))
 }
 
 // ---------- grid (only what is visible gets drawn) ----------
@@ -215,7 +219,7 @@ async function load(ids) {
   }
 }
 function makeTile(id) {
-  const check = h('button.check', { 'aria-label': 'Vybrat fotku', tabIndex: -1, onclick: e => { e.stopPropagation(); pick(t.index, e.shiftKey) } }, icon('check'))
+  const check = h('button.check', { 'aria-label': 'Vybrat', tabIndex: -1, onclick: e => { e.stopPropagation(); pick(t.index, e.shiftKey) } }, icon('check'))
   const t = h('div.tile', { tabIndex: 0, role: 'button', onclick: e => {
     if (e.shiftKey || cmdKey(e) || selected.size) pick(t.index, e.shiftKey)
     else openViewer(t.index)
@@ -224,7 +228,7 @@ function makeTile(id) {
 }
 function fill(t, d) {
   if (!t || !d) return
-  t.setAttribute('aria-label', d.name); t.title = d.name
+  t.setAttribute('aria-label', d.video ? `Video ${d.name}${d.video.ms ? ', délka ' + length(d.video.ms) : ''}` : d.name); t.title = d.name
   if (t.v !== d.v + d.offline) {
     t.v = d.v + d.offline
     const img = h('img', { alt: '', draggable: false })
@@ -232,11 +236,13 @@ function fill(t, d) {
     img.onload = () => img.classList.add('ok')
     img.onerror = () => {
       if (!img.isConnected || !img.getAttribute('src')) return
-      if (!d.offline && ++tries < 3) return void setTimeout(() => { if (img.isConnected) img.src = foto('thumb', d.id, d.v) + '&r=' + tries }, 400 * tries)
-      img.replaceWith(h('div.noimg', icon(d.offline ? 'cloud' : 'photos'), d.offline ? 'Fotka je jen v cloudu' : d.name))
+      if (!d.offline && !d.video && ++tries < 3) return void setTimeout(() => { if (img.isConnected) img.src = foto('thumb', d.id, d.v) + '&r=' + tries }, 400 * tries)
+      img.replaceWith(h('div.noimg', icon(d.offline ? 'cloud' : d.video ? 'film' : 'photos'), d.offline ? `${d.video ? 'Video' : 'Fotka'} je jen v cloudu` : d.name))
+      if (d.video) t.classList.add('nostill')
     }
     img.src = foto('thumb', d.id, d.v)
-    t.firstChild.replaceChildren(img)
+    t.classList.remove('nostill')
+    t.firstChild.replaceChildren(img, ...(d.video ? [h('div.len', icon('play'), d.video.ms ? length(d.video.ms) : 'video')] : []))
   }
   const names = d.tags.map(x => x.name)
   t.lastChild.replaceChildren(...names.slice(0, 2).map(n => h('span.mini', n)), ...(names.length > 2 ? [h('span.mini', '+' + (names.length - 2))] : []))
@@ -264,13 +270,14 @@ function drawSelection() {
     selPanel.title = title
     el.replaceChildren(h('div.row', title, h('button.plain.danger', { onclick: () => askTrash([...selected]) }, icon('trash'), 'Smazat'), h('button.plain', { onclick: () => { selected.clear(); selectionChanged() } }, icon('x'), 'Zrušit výběr')), h('div.row', selPanel.form, selPanel.quick), h('div.row.scroll', selPanel.tags, selPanel.hints))
   }
-  selPanel.title.textContent = plural(n, 'vybraná fotka', 'vybrané fotky', 'vybraných fotek')
+  const v = [...selected].filter(isVideo).length
+  selPanel.title.textContent = !v ? plural(n, 'vybraná fotka', 'vybrané fotky', 'vybraných fotek') : v === n ? plural(n, 'vybrané video', 'vybraná videa', 'vybraných videí') : `Vybráno: ${idsN([...selected])}`
   selPanel.update()
 }
 
 // ---------- adding tags (same for a selection and a large photo) ----------
-function tagged(r) {
-  if (r.n) toast(`Štítek „${r.name}“ přidán${r.n > 1 ? ` (${photosN(r.n)})` : ''}.`, undo)
+function tagged(r, ids) {
+  if (r.n) toast(`Štítek „${r.name}“ přidán${r.n > 1 ? ` (${someN(r.n, ids)})` : ''}.`, undo)
   else if (r.name) toast(`Štítek „${r.name}“ už tu je.`)
 }
 const undo = guard(async () => { const r = await call('undo'); if (r.n) toast('Vráceno zpět.'); await changed() })
@@ -280,9 +287,9 @@ function tagPanel(ids, onAdd = () => {}) {
   const input = h('input', { placeholder: 'Třeba Babička', 'aria-label': 'Nový štítek', maxLength: 80, autocomplete: 'off', spellcheck: false })
   const add = guard(async name => {
     if (!name.trim()) return input.focus()
-    const r = await call('add_tag', { ids: ids(), name })
+    const to = ids(), r = await call('add_tag', { ids: to, name })
     input.value = ''
-    onAdd(r.name); tagged(r); await changed()
+    onAdd(r.name); tagged(r, to); await changed()
   })
   const form = h('form.tagform', { onsubmit: e => { e.preventDefault(); add(input.value) } }, input, h('button.primary', { type: 'submit' }, 'Přidat'))
   const tags = h('div.chips'), hints = h('div.chips'), quick = h('div.chips')
@@ -309,7 +316,7 @@ function tagPanel(ids, onAdd = () => {}) {
           const r = await call('remove_tag', { ids: ids(), id: t.id }); toast(`Štítek „${r.name}“ odebrán.`, undo); await changed()
         }) }, icon('x')))))
         hints.replaceChildren(...s.suggestions.map(x => h('span.chip.hint',
-          h('button.yes', { title: 'Přidat tento štítek', onclick: guard(async () => { const r = await call('accept', { ids: ids(), key: x.key }); onAdd(r.name); tagged(r); await changed() }) }, icon(KIND_ICON[x.kind]), h('span', x.name + n(x)), icon('plus')),
+          h('button.yes', { title: 'Přidat tento štítek', onclick: guard(async () => { const to = ids(), r = await call('accept', { ids: to, key: x.key }); onAdd(r.name); tagged(r, to); await changed() }) }, icon(KIND_ICON[x.kind]), h('span', x.name + n(x)), icon('plus')),
           h('button', { 'aria-label': `Nenabízet ${x.name}`, title: 'Nenabízet', onclick: guard(async () => { await call('dismiss', { ids: ids(), key: x.key }); toast(`Návrh „${x.name}“ skryt.`, undo); await changed() }) }, icon('x')))))
         tags.hidden = !s.tags.length; hints.hidden = !s.suggestions.length
       }
@@ -337,8 +344,8 @@ function openViewer(i) {
     stage.querySelector('.sticker')?.remove()
     const s = h('div.sticker', name); s.onanimationend = () => s.remove(); stage.append(s)
   })
-  const hintTitle = h('h3', 'Hodí se některý?'), tagTitle = h('h3', 'Tato fotka má štítky'), quickTitle = h('h3', 'Naposledy použité')
-  panel.after = s => { tagTitle.textContent = s.tags.length ? 'Tato fotka má štítky' : 'Tato fotka zatím nemá štítek'; hintTitle.hidden = !s.suggestions.length; quickTitle.hidden = panel.quick.hidden }
+  const hintTitle = h('h3', 'Hodí se některý?'), tagTitle = h('h3'), quickTitle = h('h3', 'Naposledy použité')
+  panel.after = s => { const it = isVideo(viewerPhoto()) ? 'Toto video' : 'Tato fotka'; tagTitle.textContent = s.tags.length ? `${it} má štítky` : `${it} zatím nemá štítek`; hintTitle.hidden = !s.suggestions.length; quickTitle.hidden = panel.quick.hidden }
   const facts = h('div.facts')
   info.append(h('h2', 'Štítky'), panel.form, tagTitle, panel.tags, hintTitle, panel.hints, quickTitle, panel.quick, facts)
   viewer = { ids, at: i, panel, stage, facts }
@@ -348,29 +355,40 @@ function openViewer(i) {
   })
 }
 async function showPhoto(morph) {
-  const { stage, facts, ids, at, panel } = viewer, id = ids[at]
+  const { stage, facts, ids, at, panel } = viewer, id = ids[at], clip = isVideo(id)
+  viewer.player?.stop(); viewer.player = null; stage.classList.remove('dim')
   const btn = (bid, ic, label, to) => h('button.round', { id: bid, 'aria-label': label, title: label, disabled: to < 0 || to >= ids.length, onclick: () => move(to - at) }, icon(ic))
   const thumb = h('img', { alt: '' })
   if (morph) thumb.style.viewTransitionName = 'foto'
-  stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), 'Zpět na fotky'), btn('prev', 'left', 'Předchozí fotka', at - 1), btn('next', 'right', 'Další fotka', at + 1))
+  stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), 'Zpět'), btn('prev', 'left', 'Předchozí', at - 1), btn('next', 'right', 'Další', at + 1))
   const known = details.get(id)
   if (known) thumb.src = foto('thumb', id, known.v)
   panel.update()
   const d = known ?? (await call('details', { ids: [id] }))[0]
   if (!viewer || viewerPhoto() !== id) return
-  if (!d) { stage.append(h('div.msg', 'Tahle fotka už v počítači není.')); return }
+  if (!d) { stage.append(h('div.msg', clip ? 'Tohle video už v počítači není.' : 'Tahle fotka už v počítači není.')); return }
   const load = () => {
+    if (d.video) viewer.player = player(stage, id, { ms: d.video.ms, auto: d.offline, cloud: d.offline })
     const img = h('img', { alt: d.name, src: foto('full', id, d.v) })
-    img.decode().then(() => { if (viewer && viewerPhoto() === id) thumb.replaceWith(img) }).catch(() => { if (viewer && viewerPhoto() === id && !known) stage.append(h('div.msg', icon('photos'), 'Tenhle druh fotky tu neumím zobrazit.')) })
+    img.decode().then(() => { if (viewer && viewerPhoto() === id) thumb.replaceWith(img) }).catch(() => { if (viewer && viewerPhoto() === id && !known && !d.video) stage.append(h('div.msg', icon('photos'), 'Tenhle druh fotky tu neumím zobrazit.')) })
   }
-  if (d.offline) { thumb.remove(); stage.append(h('div.msg', icon('cloud'), h('p', 'Fotka je uložená jen v cloudu. Zobrazení ji stáhne do počítače.'), h('button.primary', { onclick: e => { e.target.closest('.msg').remove(); stage.prepend(thumb); load() } }, 'Zobrazit'))) } else load()
+  if (d.offline) { thumb.remove(); stage.append(h('div.msg', icon('cloud'), h('p', d.video ? 'Video je uložené jen v cloudu. Přehrání ho stáhne do počítače.' : 'Fotka je uložená jen v cloudu. Zobrazení ji stáhne do počítače.'), h('button.primary', { onclick: e => { e.target.closest('.msg').remove(); stage.prepend(thumb); load() } }, d.video ? 'Přehrát' : 'Zobrazit'))) } else load()
+  if (d.live) stage.append(liveButton(d))
   const date = new Date(d.sort * 1000).toLocaleDateString('cs', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
   facts.replaceChildren(
-    h('div', icon('calendar'), d.taken ? date : `${date} (podle souboru)`), d.place && h('div', icon('pin'), d.place), h('div', icon('photos'), d.name),
+    h('div', icon('calendar'), d.taken ? date : `${date} (podle souboru)`), d.place && h('div', icon('pin'), d.place), d.video?.ms > 0 && h('div', icon('play'), `Délka ${length(d.video.ms)}`), h('div', icon(d.video ? 'film' : 'photos'), d.name),
     h('button.plain', { title: d.path, onclick: guard(() => call('reveal', { id })) }, icon('folder'), 'Ukázat ve složce'),
     h('button.plain', { onclick: () => hideFolder(d) }, icon('hide'), 'Nezobrazovat tuto složku'),
-    h('button.plain.danger', { onclick: () => askTrash([id]) }, icon('trash'), 'Smazat fotku'))
+    h('button.plain.danger', { onclick: () => askTrash([id]) }, icon('trash'), d.video ? 'Smazat video' : 'Smazat fotku'))
   for (const n of [at + 1, at - 1]) { const nd = details.get(ids[n]); if (nd && !nd.offline) new Image().src = foto('full', nd.id, nd.v) }
+}
+function liveButton(d) {
+  const b = h('button.plain', { id: 'live', title: 'K téhle fotce telefon natočil i krátké video', onclick: () => {
+    if (viewer.player) { viewer.player.stop(); viewer.player = null; return b.classList.remove('on') }
+    b.classList.add('on')
+    viewer.player = player(viewer.stage, d.live, { auto: true, live: true, onend: failed => { b.classList.remove('on'); if (viewer) viewer.player = null; if (failed) toast('Video k téhle fotce tu přehrát neumím.') } })
+  } }, icon('live'), 'Živá fotka')
+  return b
 }
 function move(by) {
   const to = viewer.at + by
@@ -381,6 +399,7 @@ function move(by) {
 function closeViewer() {
   const id = viewerPhoto(), i = items.findIndex(r => r[0] === id)
   if (i >= 0) reveal(i)
+  viewer.player?.stop()
   const img = viewer.stage.querySelector('img'), tile = tiles.get(id)
   transition(img, () => { $('viewer').hidden = true; document.body.classList.remove('viewing'); $('viewer').replaceChildren(); viewer = null; if (tile) { tile.firstChild.style.viewTransitionName = 'foto'; tile.focus({ preventScroll: true }) } })
 }
@@ -397,17 +416,22 @@ const foot = (...b) => h('div.foot', b)
 async function askTrash(ids) {
   const n = ids.length
   if (!n) return
-  const shown = await call('details', { ids: ids.slice(0, 5) })
-  openDialog(h('h2', n === 1 ? 'Smazat fotku?' : `Smazat ${photosN(n)}?`),
-    h('div.preview', shown.map(d => h('img', { alt: d.name, src: foto('thumb', d.id, d.v) })), n > 5 && h('b', `+${num(n - 5)}`)),
-    h('p', `${n === 1 ? 'Přesune se' : 'Přesunou se'} do Koše v počítači. Dokud ho nevysypete, můžete ${n === 1 ? 'ji' : 'je'} vrátit, i se štítky.`),
-    foot(h('button.second', { onclick: closeDialog, autofocus: true }, 'Nechat'), h('button.primary.red', { onclick: guard(() => trash('trash', ids)) }, icon('trash'), 'Do Koše')))
+  // The short videos of live photos go to the trash with them, and the question must say so.
+  const [shown, extra] = await Promise.all([call('details', { ids: ids.slice(0, 5) }), call('live', { ids })])
+  learn(extra)
+  viewer?.player?.video.pause()
+  openDialog(h('h2', n === 1 ? (isVideo(ids[0]) ? 'Smazat video?' : 'Smazat fotku?') : `Smazat ${idsN(ids)}?`),
+    h('div.preview', shown.map(d => { const img = h('img', { alt: d.name, src: foto('thumb', d.id, d.v) }); img.onerror = () => img.replaceWith(h('div.noimg', icon(d.video ? 'film' : 'photos'))); return img }), n > 5 && h('b', `+${num(n - 5)}`)),
+    h('p', `${n === 1 ? 'Přesune se' : 'Přesunou se'} do Koše v počítači. Dokud ho nevysypete, můžete ${n > 1 ? 'je' : isVideo(ids[0]) ? 'ho' : 'ji'} vrátit, i se štítky.`),
+    extra.length > 0 && h('p.note', icon('live'), h('span', n === 1 ? 'Je to živá fotka. Do Koše půjde i krátké video, které k ní patří.' : extra.length === 1 ? 'Jedna z fotek je živá. Do Koše půjde i krátké video, které k ní patří.' : `Mezi fotkami jsou i živé. Do Koše půjdou i krátká videa, která k nim patří (${num(extra.length)}).`)),
+    foot(h('button.second', { onclick: closeDialog, autofocus: true }, 'Nechat'), h('button.primary.red', { onclick: guard(() => trash('trash', ids, extra)) }, icon('trash'), 'Do Koše')))
 }
-async function trash(cmd, ids) {
+async function trash(cmd, ids, extra = []) {
   closeDialog()
-  const { left } = await call(cmd, { ids }), done = ids.filter(id => !left.includes(id)), n = done.length
+  const { left } = await call(cmd, { ids: [...ids, ...extra] }), done = ids.filter(id => !left.includes(id)), n = done.length
   if (n) {
-    toast(cmd === 'trash' ? (n === 1 ? 'Fotka je v Koši.' : `${photosN(n)} v Koši.`) : (n === 1 ? 'Fotka je smazaná.' : `Smazáno: ${photosN(n)}.`))
+    const clip = isVideo(done[0])
+    toast(cmd === 'trash' ? (n > 1 ? `${idsN(done)} v Koši.` : clip ? 'Video je v Koši.' : 'Fotka je v Koši.') : n > 1 ? `Smazáno: ${idsN(done)}.` : clip ? 'Video je smazané.' : 'Fotka je smazaná.')
     done.forEach(id => selected.delete(id)); anchor = -1; base = new Set()
     if (viewer) {
       const gone = new Set(done)
@@ -419,8 +443,8 @@ async function trash(cmd, ids) {
   }
   if (!left.length) return
   const m = left.length
-  if (cmd !== 'trash') return void openDialog(h('h2', 'Smazat se nepovedlo'), h('p', `${photosN(m)} zůstává na disku. Možná je používá jiný program, nebo je disk jen pro čtení.`), foot(h('button.primary', { onclick: closeDialog }, 'Rozumím')))
-  openDialog(h('h2', 'Do Koše to nejde'), h('p', `${m === 1 ? 'Tahle fotka je' : `${photosN(m)} je`} nejspíš na disku, který Koš nemá, třeba na flešce. Smazat jde jen natrvalo a vrátit to nepůjde.`),
+  if (cmd !== 'trash') return void openDialog(h('h2', 'Smazat se nepovedlo'), h('p', `Na disku zůstává: ${idsN(left)}. Možná je používá jiný program, nebo je disk jen pro čtení.`), foot(h('button.primary', { onclick: closeDialog }, 'Rozumím')))
+  openDialog(h('h2', 'Do Koše to nejde'), h('p', `${m > 1 ? `Na disku zůstává: ${idsN(left)}. Nejspíš jde o disk` : isVideo(left[0]) ? 'Tohle video je nejspíš na disku' : 'Tahle fotka je nejspíš na disku'}, který Koš nemá, třeba ${m > 1 ? 'flešku' : 'na flešce'}. Smazat jde jen natrvalo a vrátit to nepůjde.`),
     foot(h('button.second', { onclick: closeDialog, autofocus: true }, 'Nechat'), h('button.primary.red', { onclick: guard(() => trash('delete_forever', left)) }, 'Smazat natrvalo')))
 }
 
@@ -492,7 +516,7 @@ function railPoint(e) { return Math.max(0, Math.min(1, (e.clientY - $('rail').ge
 }
 function hideFolder(d) {
   const dir = d.path.slice(0, Math.max(d.path.lastIndexOf('/'), d.path.lastIndexOf('\\')))
-  openDialog(h('h2', 'Nezobrazovat tuto složku?'), h('p', dir), h('p', 'Fotky z ní zmizí ze Šuplíku, v počítači ale zůstanou. Vrátit je můžete tlačítkem Složky.'),
+  openDialog(h('h2', 'Nezobrazovat tuto složku?'), h('p', dir), h('p', 'Fotky a videa z ní zmizí ze Šuplíku, v počítači ale zůstanou. Vrátit je můžete tlačítkem Složky.'),
     foot(h('button.second', { onclick: closeDialog }, 'Zpět'), h('button.primary', { onclick: guard(async () => { closeDialog(); await call('hide_folder', { id: d.id }); closeViewer(); toast('Složka už se nebude zobrazovat.') }) }, 'Nezobrazovat')))
 }
 function renameTag(t) {
@@ -501,7 +525,7 @@ function renameTag(t) {
   input.select()
 }
 function deleteTag(t) {
-  openDialog(h('h2', `Smazat štítek „${t.name}“?`), h('p', `Zmizí z ${t.n === 1 ? 'jedné fotky' : `${num(t.n)} fotek`}. Fotky samotné zůstanou. Tohle nejde vrátit zpět.`),
+  openDialog(h('h2', `Smazat štítek „${t.name}“?`), h('p', t.n ? `Zmizí z ${fromN(allIds())}. ${items.some(r => r[2]) ? 'Samotné soubory' : 'Fotky samotné'} zůstanou. Tohle nejde vrátit zpět.` : 'Tohle nejde vrátit zpět.'),
     foot(h('button.second', { onclick: closeDialog }, 'Nechat'), h('button.primary', { onclick: guard(async () => { closeDialog(); await call('delete_tag', { id: t.id }); await setFilter({}) }) }, 'Smazat štítek')))
 }
 const settings = guard(async () => {
@@ -509,15 +533,15 @@ const settings = guard(async () => {
   const { progress } = await call('poll')
   const act = (cmd, args) => guard(async () => { await call(cmd, args); await settings(); refresh() })
   const list = (paths, cmd, label) => paths.map(p => h('div.item', icon('folder'), h('span', p), h('button.plain', { onclick: act(cmd, { path: p }) }, label)))
-  const size = h('select', { 'aria-label': 'Nejmenší velikost' }, [[0, 'Zobrazovat všechno'], [20000, 'Vynechat ikonky (do 20 kB)'], [100000, 'Vynechat malé obrázky (do 100 kB)'], [500000, 'Jen větší fotky (nad 500 kB)']].map(([v, l]) => h('option', { value: v, selected: v === state.min_size }, l)))
+  const size = h('select', { 'aria-label': 'Nejmenší velikost' }, [[0, 'Zobrazovat všechno'], [20000, 'Vynechat ikonky (do 20 kB)'], [100000, 'Vynechat malé obrázky (do 100 kB)'], [500000, 'Jen větší soubory (nad 500 kB)']].map(([v, l]) => h('option', { value: v, selected: v === state.min_size }, l)))
   size.onchange = () => act('min_size', { n: Number(size.value) })()
-  openDialog(h('h2', 'Kde hledám fotky'),
+  openDialog(h('h2', 'Kde hledám fotky a videa'),
     h('div.item', icon('computer'), h('span', 'Celý počítač'), h(state.whole ? 'button.plain' : 'button.primary', { onclick: act('whole', { n: state.whole ? 0 : 1 }) }, state.whole ? 'Přestat hledat' : 'Prohledat')),
     list(state.folders, 'remove_folder', 'Odebrat'),
     h('button.second', { onclick: act('pick_folder') }, icon('plus'), 'Přidat složku'),
     state.excluded.length ? [h('h3', 'Složky, které nezobrazuji'), list(state.excluded, 'unhide_folder', 'Zobrazovat')] : [],
     h('h3', 'Malé obrázky'), size,
-    h('h3', 'Aktuálnost'), h('p', 'Nové, přesunuté a smazané fotky poznám sám. Když se vám něco nezdá, projdu složky znovu.'),
+    h('h3', 'Aktuálnost'), h('p', 'Nové, přesunuté a smazané fotky a videa poznám sám. Když se vám něco nezdá, projdu složky znovu.'),
     h('button.second', { onclick: guard(async () => { await call('rescan'); closeDialog(); toast('Procházím složky znovu…') }) }, 'Projít znovu'),
     progress.unreadable && state.configured ? h('p', `Do ${plural(progress.unreadable, 'složky', 'složek', 'složek')} mě počítač nepustil.` + (state.mac ? ' Povolit to můžete v Nastavení systému → Soukromí a zabezpečení → Přístup k celému disku.' : '')) : null,
     foot(h('button.primary', { onclick: closeDialog }, 'Hotovo')))
@@ -529,14 +553,15 @@ function help() {
     h('button.primary.replay', { onclick: () => { closeDialog(); guide(true) } }, icon('play'), 'Pustit průvodce znovu'),
     h('button.second.replay', { onclick: () => { closeDialog(); setFilter({}).then(startTour) } }, icon('search'), 'Ukázat, kde co je'),
     q('Jak přidám štítek?', 'Klikněte na fotku, vpravo napište slovo a stiskněte Přidat.', 'Když chcete popsat víc fotek najednou, najeďte na ně a klikněte na kolečko v rohu. Dole se objeví lišta, kde štítek přidáte všem.', 'Celou řadu fotek označíte rychle: označte první, podržte Shift a klikněte na poslední.'),
-    q('Jak smažu fotku?', 'Otevřete ji a vpravo dole klikněte na Smazat fotku. Víc fotek najednou nejdřív označte a pak klikněte na Smazat v dolní liště.', 'Fotky se přesunou do Koše v počítači. Když je z něj obnovíte, vrátí se do Šuplíku i se štítky.'),
+    q('Jak smažu fotku nebo video?', 'Otevřete je a vpravo dole klikněte na Smazat. Víc najednou nejdřív označte a pak klikněte na Smazat v dolní liště.', 'Přesunou se do Koše v počítači. Když je z něj obnovíte, vrátí se do Šuplíku i se štítky.'),
+    q('Jak pustím video?', 'Videa jsou mezi fotkami podle data a mají v rohu trojúhelník a délku. Klikněte na video a potom na velké tlačítko uprostřed.', 'Když některé Šuplík přehrát neumí, nabídne tlačítko Otevřít v přehrávači a pustí ho v programu, který na videa máte v počítači.', 'Živé fotky z iPhonu mají nahoře tlačítko Živá fotka, kterým se rozhýbou.'),
     q('Jak se dostanu ke starým fotkám?', 'Vpravo je časová osa s roky. Klikněte na rok nebo po ní táhněte myší.'),
     q('Co jsou čárkované návrhy?', 'Štítky, které by se mohly hodit: název složky, místo a měsíc pořízení. Dokud návrh nepotvrdíte, nic se nepřidá.'),
-    q('Stane se něco s mými fotkami?', 'Bez vás ne. Šuplík je neupravuje ani nikam neposílá a do Koše dá jen to, co sami smažete. Štítky si ukládá zvlášť, takže je v jiných programech neuvidíte.'),
-    q('Fotka se tu neukazuje', 'Podívejte se tlačítkem Složky, jestli její složku prohledávám. Obrázky menší než 20 kB vynechávám, aby se sem nepletly ikonky.'),
+    q('Stane se něco s mými fotkami a videi?', 'Bez vás ne. Šuplík je neupravuje ani nikam neposílá a do Koše dá jen to, co sami smažete. Štítky si ukládá zvlášť, takže je v jiných programech neuvidíte.'),
+    q('Fotka nebo video se tu neukazuje', 'Podívejte se tlačítkem Složky, jestli tu složku prohledávám. Obrázky menší než 20 kB vynechávám, aby se sem nepletly ikonky.'),
     q('Přesunul jsem fotky jinam', 'To nevadí, štítky jim zůstanou. Fotky z odpojeného disku se vrátí, jakmile ho znovu připojíte.'),
     h('h3', 'Zkratky na klávesnici'),
-    h('dl', [['← →', 'předchozí a další fotka'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
+    h('dl', [['← →', 'předchozí a další'], ['Mezerník', 'přehrát a pozastavit video'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
     h('h3', 'Verze'),
     h('div.item', h('span', `Šuplík ${state.version}`), h('button.plain', { onclick: checkNow }, 'Zjistit novou verzi')),
     h('label.item', h('input', { type: 'checkbox', checked: update.enabled(), onchange: e => { update.setEnabled(e.target.checked); drawSide(); autoUpdate() } }), h('span', 'Jednou denně se podívat na GitHub, jestli nevyšla nová verze. O vás ani o fotkách se nic neposílá.')),
@@ -586,7 +611,11 @@ addEventListener('keydown', e => {
   if ((e.key === 'Delete' || e.key === 'Backspace') && (viewer || selected.size)) { e.preventDefault(); askTrash(viewer ? [viewerPhoto()] : [...selected]); return }
   if (!viewer && (e.key === 'PageDown' || e.key === 'PageUp')) { e.preventDefault(); $('scroller').scrollTop += (e.key === 'PageDown' ? 0.9 : -0.9) * $('scroller').clientHeight; return }
   const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key]
-  if (viewer) { if (step && Math.abs(step) === 1) { e.preventDefault(); move(step) } return }
+  if (viewer) {
+    if (e.key === ' ' && viewer.player && !e.target.matches('button')) { e.preventDefault(); if (!e.repeat) viewer.player.toggle() }
+    if (step && Math.abs(step) === 1) { e.preventDefault(); move(step) }
+    return
+  }
   if (step && e.target.closest('.tile, body') && !e.target.closest('#side, #top, #selection, #rail')) {
     e.preventDefault()
     focusAt = focusAt < 0 ? 0 : Math.max(0, Math.min(items.length - 1, focusAt + step))

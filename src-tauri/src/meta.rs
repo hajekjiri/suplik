@@ -1,11 +1,12 @@
 //! Data inside a photo (EXIF): when and where it was taken and how it is rotated.
+use crate::video;
 use exif::{Exif, In, Reader, Tag, Value};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Meta { pub taken: Option<i64>, pub place: String }
+pub struct Meta { pub taken: Option<i64>, pub place: String, pub video: Option<video::Info> }
 
 const MONTHS: [&str; 12] = ["Leden", "Únor", "Březen", "Duben", "Květen", "Červen", "Červenec", "Srpen", "Září", "Říjen", "Listopad", "Prosinec"];
 
@@ -24,6 +25,11 @@ fn exif(path: &Path) -> Option<Exif> {
     }
 }
 pub fn read(path: &Path) -> Meta {
+    if crate::rules::has_video_ext(path) {
+        let v = video::read(path);
+        let place = v.at.and_then(|(lat, lon)| crate::places::nearest(lat, lon)).unwrap_or_default().to_string();
+        return Meta { taken: v.taken, place, video: Some(v) };
+    }
     let Some(e) = exif(path) else { return Meta::default() };
     let place = coord(&e, Tag::GPSLatitude, Tag::GPSLatitudeRef, b'S')
         .zip(coord(&e, Tag::GPSLongitude, Tag::GPSLongitudeRef, b'W'))
@@ -32,7 +38,7 @@ pub fn read(path: &Path) -> Meta {
         Value::Ascii(v) => parse_date(v.first()?),
         _ => None,
     });
-    Meta { taken, place }
+    Meta { taken, place, video: None }
 }
 pub fn orientation(path: &Path) -> u8 { turn(exif(path)) }
 pub fn turn(e: Option<Exif>) -> u8 {
@@ -45,7 +51,7 @@ fn coord(e: &Exif, tag: Tag, reference: Tag, negative: u8) -> Option<f64> {
     let neg = matches!(&e.get_field(reference, In::PRIMARY)?.value, Value::Ascii(r) if r.first().and_then(|r| r.first()) == Some(&negative));
     deg.is_finite().then_some(if neg { -deg } else { deg })
 }
-fn parse_date(b: &[u8]) -> Option<i64> {
+pub fn parse_date(b: &[u8]) -> Option<i64> {
     let d = exif::DateTime::from_ascii(b).ok()?;
     let ok = (1950..=2100).contains(&d.year) && (1..=12).contains(&d.month) && (1..=31).contains(&d.day);
     ok.then(|| days(d.year.into(), d.month.into(), d.day.into()) * 86400 + i64::from(d.hour) * 3600 + i64::from(d.minute) * 60 + i64::from(d.second))

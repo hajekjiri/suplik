@@ -1,6 +1,7 @@
-//! Rules: what is a photo, which folders are skipped and which tag a folder suggests.
+//! Rules: what is a photo or a video, which folders are skipped and which tag a folder suggests.
 //! Paths are handled as text and the system is passed in, so Windows behaviour can be tested on a Mac too.
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::LazyLock;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
@@ -13,13 +14,15 @@ pub const fn this_os() -> Os {
 
 const WEB: &[&str] = &["jpg", "jpeg", "jfif", "png", "gif", "webp", "avif", "bmp"];
 const NATIVE: &[&str] = &["heic", "heif", "tif", "tiff", "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2"];
+/// Without “ts”: on disk that is mostly source code.
+const VIDEO: &[&str] = &["mp4", "mov", "m4v", "3gp", "webm", "avi", "mkv", "mts", "m2ts", "wmv", "mpg", "mpeg"];
 const SKIP_ANYWHERE: &[&str] = &["node_modules", "__pycache__", "$recycle.bin", "system volume information", "appdata", "backups.backupdb"];
 const SKIP_WIN_ROOT: &[&str] = &["windows", "windows.old", "program files", "program files (x86)", "programdata", "recovery", "perflogs", "msocache", "$windows.~bt", "$windows.~ws", "$winreagent"];
 const SKIP_PACKAGE: &[&str] = &[".app", ".photoslibrary", ".bundle", ".framework", ".lrdata", ".xcassets"];
 
 /// Folders whose name says nothing about the content; their parent is tried instead.
 static GENERIC: LazyLock<HashSet<&str>> = LazyLock::new(|| {
-    "dcim|camera|camera roll|fotoaparat|pictures|photos|images|image|img|obrazky|fotky|fotografie|desktop|plocha|documents|dokumenty|downloads|stazene|stazene soubory|onedrive|dropbox|export|jpg|jpeg|raw|public|shared|mobile|new folder|nova slozka|untitled folder|temp|tmp"
+    "dcim|camera|camera roll|fotoaparat|pictures|photos|images|image|img|obrazky|video|videa|videos|movies|fotky|fotografie|desktop|plocha|documents|dokumenty|downloads|stazene|stazene soubory|onedrive|dropbox|export|jpg|jpeg|raw|public|shared|mobile|new folder|nova slozka|untitled folder|temp|tmp"
         .split('|').collect()
 });
 
@@ -28,6 +31,9 @@ pub fn fold(s: &str) -> String {
     s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase().trim().to_string()
 }
 pub fn nfc(s: &str) -> String { s.nfc().collect() }
+
+/// For code that has only the file, not the rules of the system.
+pub fn has_video_ext(p: &Path) -> bool { p.extension().and_then(|e| e.to_str()).is_some_and(|e| VIDEO.contains(&&*e.to_ascii_lowercase())) }
 
 #[derive(Clone)]
 pub struct Rules { pub os: Os, pub home: String }
@@ -60,6 +66,9 @@ impl Rules {
         let e = self.ext(p);
         !self.name(p).starts_with('.') && (WEB.contains(&&*e) || NATIVE.contains(&&*e))
     }
+    pub fn is_video(&self, p: &str) -> bool { !self.name(p).starts_with('.') && VIDEO.contains(&&*self.ext(p)) }
+    /// Everything that belongs in the drawer.
+    pub fn is_media(&self, p: &str) -> bool { self.is_photo(p) || self.is_video(p) }
     /// Can the window display the file directly, or must it be converted first?
     pub fn web_displayable(&self, p: &str) -> bool { WEB.contains(&&*self.ext(p)) }
 

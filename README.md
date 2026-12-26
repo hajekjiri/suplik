@@ -1,18 +1,19 @@
 <p align="center"><img src="ui/logo.svg" width="120" alt=""></p>
 <h1 align="center">Šuplík</h1>
-<p align="center">Všechny vaše fotky v jednom šuplíku.<br>Prohlížeč, který fotky v počítači sám najde a pomůže vám si je popsat štítky.</p>
+<p align="center">Všechny vaše fotky a videa v jednom šuplíku.<br>Prohlížeč, který je v počítači sám najde a pomůže vám si je popsat štítky.</p>
 <p align="center"><a href="https://github.com/hajekjiri/suplik/releases/latest"><b>Stáhnout nejnovější verzi</b></a> nebo z <a href="https://suplik.jirihajek.eu">webu Šuplíku</a></p>
 
 ![Okno Šuplíku se štítky vlevo a fotkami podle měsíců vpravo](docs/aplikace.jpg)
 
 ## Co umí
 
-- **Najde fotky sám.** Projde celý počítač i připojené disky, nebo jen složky, které vyberete. Nové, přesunuté a smazané fotky pozná hned.
+- **Najde fotky a videa sám.** Projde celý počítač i připojené disky, nebo jen složky, které vyberete. Nové, přesunuté a smazané soubory pozná hned.
 - **Navrhuje štítky** podle složky, místa a měsíce focení. Místo pozná bez internetu a pojmenuje ho česky.
 - **Rychle najde i staré fotky.** Vpravo je časová osa s roky a měsíci, stačí kliknout nebo táhnout.
 - **Bez vás na fotky nesahá.** Neupravuje je a nikam je neposílá. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
 - **Aktualizuje se jedním kliknutím.** Jednou denně se podívá na GitHub, jestli nevyšla nová verze. Nic o vás ani o fotkách přitom neposílá a v Nápovědě to jde vypnout.
 - **Zobrazí i fotky z iPhonu (HEIC) a RAW** bez doplňků do systému.
+- **Přehraje videa** přímo v okně. Co okno neumí, otevře v přehrávači, který máte v počítači.
 - **Je rychlý.** 20 000 fotek projde poprvé za 0,3 s a příště za 0,04 s (měřeno na MacBooku s malými JPEG).
 
 | Štítky u fotky | Průvodce prvním spuštěním |
@@ -37,20 +38,23 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 
 | Kde | Co |
 | --- | --- |
-| `ui/` | rozhraní: `app.js` (fotky a štítky), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
+| `ui/` | rozhraní: `app.js` (fotky a štítky), `video.js` (přehrávač), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
 | `src-tauri/src/library.rs` | průchod disku a sledování změn |
 | `src-tauri/src/db.rs` | cache a štítky v SQLite |
 | `src-tauri/src/thumbs.rs` | náhledy |
+| `src-tauri/src/video.rs` | údaje z hlavičky videa, jeho náhled a posílání po částech do přehrávače |
 | `src-tauri/src/raw.rs` | hotový náhled a údaje ze souborů RAW |
 | `src-tauri/src/places.rs` | souřadnice na název města |
 | `src-tauri/src/update.rs` | stažení, ověření a výměna za novou verzi |
-| `src-tauri/src/rules.rs` | co je fotka, co se přeskakuje, návrh štítku podle složky |
+| `src-tauri/src/rules.rs` | co je fotka a video, co se přeskakuje, návrh štítku podle složky |
 
 - **Cache.** Fotka se stejnou cestou, velikostí a časem se znovu nečte. Změny hlásí systém, pro jistotu se vše projde při spuštění a pak každých 30 minut.
 - **Přesuny.** Přesunutá fotka se pozná podle velikosti a času, takže jí štítky zůstanou.
 - **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
 - **Cloud.** Fotky uložené jen v OneDrive nebo iCloudu se samy nestahují.
 - **Aktualizace.** U každého vydání je popis s otisky souborů a podpis Ed25519. Program přijme jen to, co podpisu a otisku odpovídá, a když se výměna nepovede, zůstane původní verze.
+- **Videa.** Čte se jen hlavička souboru, i přehrávač dostává video po částech nejvýš 2 MB. Přehrávání, náhledy i kodeky jsou věcí systému, žádné se nepřibalují. V Linuxu se videa otevírají hlavně v přehrávači systému.
+- **Živé fotky.** Video MOV do 5 sekund, které leží ve stejné složce jako stejnojmenná fotka HEIC nebo JPG, se neukazuje zvlášť.
 - **HEIC** dekóduje na Macu systém, jinde přibalený [heifer](https://github.com/HarpeLm/Heifer).
 - **Data** jsou ve Windows v `%LOCALAPPDATA%\cz.suplik.app`, na Macu v `~/Library/Application Support/cz.suplik.app`, v Linuxu v `~/.local/share/cz.suplik.app`.
 

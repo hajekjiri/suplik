@@ -1,0 +1,19 @@
+-- Tables exactly as version 1.0.0 creates them. Do not change, tests open old databases with it.
+CREATE TABLE IF NOT EXISTS photos(
+  id INTEGER PRIMARY KEY, path TEXT NOT NULL, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, search TEXT NOT NULL,
+  size INTEGER NOT NULL, mtime INTEGER NOT NULL, offline INTEGER NOT NULL, missing INTEGER NOT NULL DEFAULT 0,
+  taken INTEGER, place TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL, thumb_v TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS photos_sort ON photos(missing, sort DESC, id);
+CREATE INDEX IF NOT EXISTS photos_move ON photos(size, mtime);
+CREATE TABLE IF NOT EXISTS suggestions(
+  photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE, kind INTEGER NOT NULL,
+  name TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY(photo_id, kind)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS suggestions_key ON suggestions(key);
+CREATE TABLE IF NOT EXISTS tags(id INTEGER PRIMARY KEY, name TEXT NOT NULL, key TEXT NOT NULL UNIQUE, used INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS photo_tags(
+  photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE, PRIMARY KEY(photo_id, tag_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS photo_tags_tag ON photo_tags(tag_id);
+CREATE TABLE IF NOT EXISTS dismissed(
+  photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE, key TEXT NOT NULL, PRIMARY KEY(photo_id, key)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
