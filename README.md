@@ -57,7 +57,6 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 - **Mapa.** Podklad pro pohled z dálky je v `ui/map.bin`, vyrábí ho `tools/make_map.py` a názvy měst jsou z `places.tsv`. Od přiblížení 5 se přes něj kreslí dálnice a od 7,5 ho celý nahradí podrobná mapa. Obojí jsou vektorové dlaždice z [OpenFreeMap](https://openfreemap.org). Stahuje je jádro, jen pro to, co je právě vidět, a nechává si nejvýš 200 MB ve složce `streets`. Posílá se číslo dlaždice a `Suplik/<verze>`. Vybraná oblast je součást filtru v jádru.
 - **Přesuny.** Přesunutá fotka se pozná podle velikosti a času, takže jí štítky zůstanou.
 - **Otočení.** Je uložené v databázi u fotky, soubor zůstává beze změny. Okno si o otočenou fotku řekne adresou. JPEG se jen označí jinou orientací, ostatní formáty se překódují. Náhledy jsou na disku neotočené.
-- **Duplicity.** Porovnávají se jen stejně velké soubory: nejdřív prvních 16 kB, celý obsah až při shodě. Otisky zůstávají v databázi. Těsně před smazáním se kopie znovu porovná bajt po bajtu s tou, která zůstane.
 - **Duplicity.** Porovnávají se jen stejně velké soubory: nejdřív prvních 16 kB, celý obsah až při shodě. Ze souborů nad 64 MB, hlavně videí, se na pozadí čte jen 33 vzorků. Otisky zůstávají v databázi. Těsně před smazáním se kopie znovu porovná bajt po bajtu s tou, která zůstane.
 - **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
 - **Cloud.** Fotky uložené jen v OneDrive nebo iCloudu se samy nestahují.

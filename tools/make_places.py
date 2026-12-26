@@ -19,6 +19,8 @@ for file, local in (('cities5000', False), ('cities500', True)):
     for r in rows(f'{file}.zip', f'{file}.txt'):
         if r[7] in ('PPLX', 'PPLH', 'PPLQ', 'PPLW') or (local and r[8] not in ('CZ', 'SK')):
             continue
+        if 'DUPLICATE OF' in r[1]:  # a note somebody left in the data
+            continue
         places[r[0]] = [r[1], float(r[4]), float(r[5]), int(r[14] or 0), r[8]]
 
 czech = {}
