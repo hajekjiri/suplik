@@ -129,11 +129,12 @@ async function clean(plans, forever = false) {
   const bar = h('progress', { max: 100, value: 0, 'aria-label': 'Průběh čištění' }), text = h('p', 'Před smazáním každou kopii ještě jednou porovnám s tou, která zůstane.')
   const stop = h('button.second', { onclick: () => { stop.disabled = true; stop.textContent = 'Zastavuji…'; call('clean_stop') } }, 'Zastavit')
   const d = openDialog(h('h2', 'Pročišťuji…'), bar, text, h('div.foot', stop))
-  const hold = e => e.preventDefault()
-  d.addEventListener('cancel', hold)
+  // Neither Esc nor a click next to the dialog may hide the only way to stop it.
+  const hold = e => { if (e.type === 'cancel') e.preventDefault(); else if (e.target === d) e.stopImmediatePropagation() }
+  d.addEventListener('cancel', hold); d.addEventListener('click', hold, true)
   const timer = setInterval(async () => { const { done, all } = await call('clean_progress').catch(() => ({})); if (all) { bar.value = done / all * 100; if (done) text.textContent = `${num(done)} z ${num(all)}` } }, 300)
   try { result = await call('clean_copies', { groups: plans, n: forever ? 1 : 0 }) }
-  finally { clearInterval(timer); d.removeEventListener('cancel', hold); cleaning = false; closeDialog(); if (!result) await onChange() }
+  finally { clearInterval(timer); d.removeEventListener('cancel', hold); d.removeEventListener('click', hold, true); cleaning = false; closeDialog(); if (!result) await onChange() }
   const gone = new Set(result.removed)
   const keys = groups.filter(g => { const left = g.copies.filter(c => !gone.has(c.id)).length; return left < 2 && left < g.copies.length }).map(g => g.key)
   for (const g of groups) if (g.copies.some(c => gone.has(c.id))) choice.delete(g.key)
