@@ -196,9 +196,9 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 #back { position: absolute; z-index: 2; top: 18px; left: 18px; background: #000a; color: #fff; } #back:hover { background: #fff; color: #111; }
 #stage { touch-action: none; } #stage > img { transform: var(--zoom); } #stage.glide > img { transition: transform .22s var(--ease); }
 #stage.zoomed { cursor: grab; } #stage.zoomed.held { cursor: grabbing; }
-#lens { top: 18px; right: 18px; } #lens[aria-expanded=true] { background: #fff; color: #111; }
+#tools { position: absolute; z-index: 2; top: 18px; right: 18px; display: flex; gap: 10px; } #tools .round { position: static; } #lens[aria-expanded=true] { background: #fff; color: #111; }
 #loupe { position: absolute; z-index: 2; top: 84px; right: 18px; width: 240px; padding: 10px; display: grid; gap: 6px; border-radius: 16px; background: #0b1311e6; color: #fff; box-shadow: 0 0 0 1px #fff3, 0 6px 24px #0009; cursor: default; animation: fade .2s; }
-#stage:has(> .msg) :is(#lens, #loupe) { display: none; }
+#stage:has(> .msg) :is(#tools, #loupe) { display: none; }
 /* The box around the small photo ends above the Next button even in the lowest window. */
 #loupe .room { height: clamp(88px, 50vh - 190px, 150px); margin-right: 36px; display: grid; place-items: center; }
 #loupe .plan { position: relative; overflow: hidden; border-radius: 4px; cursor: pointer; touch-action: none; }

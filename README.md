@@ -39,11 +39,12 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 
 | Kde | Co |
 | --- | --- |
-| `ui/` | rozhraní: `app.js` (fotky a štítky), `map.js`, `geo.js`, `streets.js` a `tiles.js` (mapa), `duplicates.js` (duplicitní fotky), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
+| `ui/` | rozhraní: `app.js` (fotky a štítky), `map.js`, `geo.js`, `streets.js` a `tiles.js` (mapa), `duplicates.js` (duplicitní fotky), `turn.js` (otočení fotky), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
 | `src-tauri/src/library.rs` | průchod disku a sledování změn |
 | `src-tauri/src/db.rs` | cache a štítky v SQLite |
 | `src-tauri/src/duplicates.rs` | hledání a bezpečné mazání duplicitních fotek |
 | `src-tauri/src/thumbs.rs` | náhledy |
+| `src-tauri/src/turn.rs` | otočení fotky na cestě do okna |
 | `src-tauri/src/raw.rs` | hotový náhled a údaje ze souborů RAW |
 | `src-tauri/src/places.rs` | souřadnice na název města, města pro mapu |
 | `src-tauri/src/streets.rs` | stahování a cache ulic pro mapu |
@@ -53,6 +54,7 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 - **Cache.** Fotka se stejnou cestou, velikostí a časem se znovu nečte. Změny hlásí systém, pro jistotu se vše projde při spuštění a pak každých 30 minut.
 - **Mapa.** Podklad pro pohled z dálky je v `ui/map.bin`, vyrábí ho `tools/make_map.py` a názvy měst jsou z `places.tsv`. Ulice od přiblížení 10 jsou vektorové dlaždice z [OpenFreeMap](https://openfreemap.org). Stahuje je jádro, jen pro to, co je právě vidět, a nechává si nejvýš 200 MB ve složce `streets`. Posílá se číslo dlaždice a `Suplik/<verze>`. Vybraná oblast je součást filtru v jádru.
 - **Přesuny.** Přesunutá fotka se pozná podle velikosti a času, takže jí štítky zůstanou.
+- **Otočení.** Je uložené v databázi u fotky, soubor zůstává beze změny. Okno si o otočenou fotku řekne adresou. JPEG se jen označí jinou orientací, ostatní formáty se překódují. Náhledy jsou na disku neotočené.
 - **Duplicity.** Porovnávají se jen stejně velké soubory: nejdřív prvních 16 kB, celý obsah až při shodě. Otisky zůstávají v databázi. Těsně před smazáním se kopie znovu porovná bajt po bajtu s tou, která zůstane.
 - **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
 - **Cloud.** Fotky uložené jen v OneDrive nebo iCloudu se samy nestahují.
@@ -71,7 +73,7 @@ tools/build.sh dist/Suplik
 Testy:
 
 ```bash
-cd src-tauri && cargo test && node --test ../tools/test_update.mjs ../tools/test_map.mjs ../tools/test_tiles.mjs
+cd src-tauri && cargo test && node --test ../tools/test_update.mjs ../tools/test_map.mjs ../tools/test_tiles.mjs ../tools/test_zoom.mjs ../tools/test_turn.mjs
 ```
 
 Rozhraní v prohlížeči na http://127.0.0.1:4173 (jiný port nastaví `SUPLIK_PORT`):

@@ -1,5 +1,5 @@
 //! Thumbnails: create once, store on disk, then just serve.
-use crate::{library::{Library, threads}, meta, raw};
+use crate::{db::FileRow, library::{Library, threads}, meta, raw, turn};
 use image::{DynamicImage, ImageReader, RgbImage, codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation};
 use rayon::prelude::*;
 use std::fs::File;
@@ -69,12 +69,21 @@ pub fn answer(lib: &Library, dir: &Path, path: &str, late: bool) -> Answer {
     if late { return Answer { status: 503, ..none() } }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(lib, dir, path))).unwrap_or_else(|_| none())
 }
-/// Serves “/thumb/12” and “/full/12”. The window only knows photo ids and cannot reach other files.
+/// Serves “/thumb/12” and “/full/12”, or “/full/12/3” turned by three quarters. The window only knows photo ids and cannot reach other files.
+/// How far to turn comes from the address, not from the database: with fast clicks an address must never get, and cache, another turn than its own.
 pub fn serve(lib: &Library, dir: &Path, path: &str) -> Answer {
     let mut parts = path.trim_matches('/').split('/');
     let (Some(kind), Some(Ok(id))) = (parts.next(), parts.next().map(str::parse::<i64>)) else { return none() };
+    let by = match parts.next().map(str::parse::<u8>) { None => 0, Some(Ok(n @ 0..=3)) => n, _ => return none() };
     let Some(f) = lib.files().file(id) else { return none() };
     let src = Path::new(&f.path);
+    let a = straight(lib, dir, kind, id, &f, src);
+    // Not every browser heeds the orientation written in WebP and PNG, so then even a straight one is turned here.
+    let own = || matches!(a.mime, "image/webp" | "image/png") && meta::orientation(src) != 1;
+    if a.status != 200 || by == 0 && !own() { a } else { turned(a, src, by) }
+}
+/// Without turning. Thumbnails are stored like this, so a turn costs nothing and does not touch the disk.
+fn straight(lib: &Library, dir: &Path, kind: &str, id: i64, f: &FileRow, src: &Path) -> Answer {
     if kind == "full" {
         if lib.rules.web_displayable(&f.path) { return original(src) }
         return make(src, LARGE).map_or_else(none, jpeg);
@@ -91,6 +100,16 @@ pub fn serve(lib: &Library, dir: &Path, path: &str) -> Answer {
     if std::fs::write(&tmp, &body).and_then(|_| std::fs::rename(&tmp, &cached)).is_ok() { let _ = lib.db().set_thumb(id, &f.v); }
     jpeg(body)
 }
+fn turned(a: Answer, src: &Path, by: u8) -> Answer {
+    if let Some(b) = turn::jpeg(&a.body, by) { return jpeg(b) }
+    let done = match a.mime {
+        "image/avif" => own_heif(src, threads()).and_then(|img| turn::encode(img, Orientation::from_exif(turn::orientation(1, by))?, None, false)),
+        _ => turn::pixels(&a.body, meta::orientation(src), by),
+    };
+    if let Some((mime, body)) = done { return Answer { status: 200, mime, body } }
+    // The browser may know a format we do not; the system may know it too. A photo lying on its side is still better than none.
+    make(src, LARGE).and_then(|b| turn::jpeg(&b, by)).map_or(a, jpeg)
+}
 fn original(p: &Path) -> Answer {
     let mime = match p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
         "png" => "image/png", "gif" => "image/gif", "webp" => "image/webp", "avif" => "image/avif", "bmp" => "image/bmp", _ => "image/jpeg",
@@ -100,7 +119,7 @@ fn original(p: &Path) -> Answer {
 pub fn make(p: &Path, size: u32) -> Option<Vec<u8>> {
     let ext = p.extension()?.to_str()?.to_ascii_lowercase();
     match &*ext {
-        "jpg" | "jpeg" | "jfif" => finish(File::open(p).ok().and_then(|f| fast_jpeg(BufReader::new(f), size)).or_else(|| decode(p))?, size, meta::orientation(p)),
+        "jpg" | "jpeg" | "jfif" => finish(File::open(p).ok().and_then(|f| fast_jpeg(BufReader::new(f), size)).or_else(|| decode(p))?, size, turn::of_jpeg(p).unwrap_or_else(|| meta::orientation(p))),
         "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" => finish(decode(p)?, size, meta::orientation(p)),
         "heic" | "heif" | "avif" => {
             // Small thumbnail on one thread (many run at once), large photo on all. The decoder handles rotation itself.

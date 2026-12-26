@@ -9,6 +9,7 @@ pub mod raw;
 pub mod rules;
 pub mod streets;
 pub mod thumbs;
+pub mod turn;
 pub mod update;
 #[cfg(all(windows, target_env = "gnu"))]
 pub mod webview_loader;
