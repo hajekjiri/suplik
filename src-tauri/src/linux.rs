@@ -1,6 +1,7 @@
 //! Videos on Linux. WebKitGTK gives them to GStreamer, which knows nothing about our “foto” protocol. Together with the media
 //! framework Tauri packs a plugin that reads “asset://” files straight from the disk, so the window only has to learn where
-//! the video is. The asset protocol of Tauri itself stays off: only `<video>` understands the address and nothing can read the bytes.
+//! the video is. The asset protocol of Tauri itself stays off, so only a player understands the address. The plugin would play any file the user
+//! can read, therefore the policy in tauri.linux.conf.json lets the address in for media only and the window never makes one up.
 use crate::library::Library;
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -36,7 +37,7 @@ pub fn open(path: &str) -> io::Result<()> {
 }
 fn launch(what: &[&str]) -> io::Result<Child> {
     let mut c = Command::new(what[0]);
-    c.args(&what[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    c.args(&what[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).current_dir("/");
     // The player must use its own libraries and codecs, not the ones packed in the AppImage.
     if let Some(ours) = std::env::var_os("APPDIR") {
         for (k, v) in std::env::vars_os() {

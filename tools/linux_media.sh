@@ -37,4 +37,5 @@ for p in "${plugins[@]}"; do cp "$from/gstreamer-1.0/libgst$p.so" "$out/plugins/
 patchelf --force-rpath --set-rpath "$ffmpeg/lib" "$out/plugins/libgstlibav.so" # linuxdeploy follows it and takes our FFmpeg
 cp "$from/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner" "$out/helpers/"
 mkdir -p "$out/doc"; cp "$ffmpeg/COPYING.LGPLv2.1" "$out/doc/"
+for p in alsa gl libav plugins-bad plugins-base plugins-good pulseaudio; do cp "/usr/share/doc/gstreamer1.0-$p/copyright" "$out/doc/gstreamer1.0-$p.txt"; done
 echo "FFmpeg $version, LGPL 2.1 or later. Source: https://ffmpeg.org/releases/ffmpeg-$version.tar.xz, with a one-line fix in libavcodec/hevc_refs.c, built by tools/linux_media.sh in https://github.com/hajekjiri/suplik" > "$out/doc/README"
