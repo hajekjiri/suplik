@@ -53,7 +53,7 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 - **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
 - **Cloud.** Fotky uložené jen v OneDrive nebo iCloudu se samy nestahují.
 - **Aktualizace.** U každého vydání je popis s otisky souborů a podpis Ed25519. Program přijme jen to, co podpisu a otisku odpovídá, a když se výměna nepovede, zůstane původní verze.
-- **Videa.** Čte se jen hlavička souboru, i přehrávač dostává video po částech nejvýš 2 MB. Přehrávání, náhledy i kodeky jsou věcí systému, žádné se nepřibalují. V Linuxu se videa otevírají hlavně v přehrávači systému.
+- **Videa.** Čte se jen hlavička souboru, i přehrávač dostává video po malých částech. Přehrávání, náhledy i kodeky jsou věcí systému, žádné se nepřibalují. V Linuxu se videa otevírají hlavně v přehrávači systému.
 - **Živé fotky.** Video MOV do 5 sekund, které leží ve stejné složce jako stejnojmenná fotka HEIC nebo JPG, se neukazuje zvlášť.
 - **HEIC** dekóduje na Macu systém, jinde přibalený [heifer](https://github.com/HarpeLm/Heifer).
 - **Data** jsou ve Windows v `%LOCALAPPDATA%\cz.suplik.app`, na Macu v `~/Library/Application Support/cz.suplik.app`, v Linuxu v `~/.local/share/cz.suplik.app`.

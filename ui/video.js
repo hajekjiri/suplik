@@ -29,10 +29,10 @@ export function length(ms) {
 // ---------- player ----------
 /**
  * Plays video `id` over what is already on the stage. Own controls, so they are large, Czech and the same on every system.
- * `ms` known length, `auto` start right away, `cloud` downloads first,
+ * `name` of the file, `ms` known length, `auto` start right away, `cloud` downloads first,
  * `live` the short video of a live photo: no controls, plays once and disappears, then calls `onend(failed)`
  */
-export function player(stage, id, { ms = 0, auto = false, live = false, cloud = false, onend } = {}) {
+export function player(stage, id, { ms = 0, auto = false, live = false, cloud = false, name = '', onend } = {}) {
   const v = h('video', { preload: 'metadata', playsInline: true, disablePictureInPicture: true, muted: localStorage.muted === '1' })
   const big = h('button.bigplay', { 'aria-label': 'Přehrát video', onclick: () => toggle() }, icon('play'))
   const small = h('button', { onclick: () => toggle() }), sound = h('button', { onclick: () => { v.muted = !v.muted; localStorage.muted = v.muted ? '1' : '0' } })
@@ -83,6 +83,8 @@ export function player(stage, id, { ms = 0, auto = false, live = false, cloud = 
     if (!v.videoWidth) return fail() // sound without a picture: the system lacks the codec
     draw()
   }
+  // No still from the system: at least the first picture of the video itself.
+  v.onloadeddata = () => { if (![...stage.querySelectorAll(':scope > img')].some(i => i.naturalWidth)) box.classList.add('started') }
   v.onplay = v.onpause = v.onvolumechange = v.ontimeupdate = v.ondurationchange = v.onseeked = () => { draw(); busy() }
   v.onwaiting = v.oncanplay = busy
   v.onplaying = () => { box.classList.add('started'); busy() }
@@ -99,7 +101,9 @@ export function player(stage, id, { ms = 0, auto = false, live = false, cloud = 
   }
   stage.classList.remove('dim')
   stage.append(box)
-  slow = setTimeout(() => { if (!over && v.readyState < 1 && !live) stage.append(outside(cloud ? 'Video se ještě stahuje z cloudu, u delšího to chvíli trvá. Můžete ho zkusit i v jiném přehrávači.' : 'Video se nedaří načíst. Zkuste ho v přehrávači, který máte v počítači.')) }, cloud ? 15000 : 8000)
+  slow = setTimeout(() => { if (over || v.readyState > 0) return; if (live) return fail(); stage.append(outside(cloud ? 'Video se ještě stahuje z cloudu, u delšího to chvíli trvá. Můžete ho zkusit i v jiném přehrávači.' : 'Video se nedaří načíst. Zkuste ho v přehrávači, který máte v počítači.')) }, cloud ? 15000 : 4000)
+  // WebKit gets stuck on MPEG streams (camcorders, DVDs), and then plays nothing else until the program restarts.
+  if (/\.(m2?ts|mpe?g)$/i.test(name)) { fail(); return { stop, toggle, video: v } }
   v.src = address(id)
   draw()
   if (auto) toggle()

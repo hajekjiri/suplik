@@ -98,18 +98,13 @@ fn mp4(s: &mut Src<impl Read + Seek>, name: &str, written: i64) -> Option<Info> 
                 let (turned, w, h) = (s.be(m, 4)? == 0, s.be(m + 36, 2)? as i64, s.be(m + 40, 2)? as i64);
                 if w * h > info.w * info.h { (info.w, info.h) = if turned { (h, w) } else { (w, h) } }
             },
-            b"meta" => for (key, value) in apple(s, &a).unwrap_or_default() {
-                match &*key {
-                    "com.apple.quicktime.creationdate" => said = iso_date(&value).or(said),
-                    "com.apple.quicktime.location.ISO6709" => info.at = iso_place(&value).or(info.at),
-                    _ => {}
-                }
-            },
+            b"meta" => apple(s, &a, &mut said, &mut info.at),
             b"udta" => for u in s.atoms(&a, b"\0\0\0\0") {
                 // Text here starts with its length and language.
                 let text = |s: &mut Src<_>| Some(String::from_utf8_lossy(s.body(&u)?.get(4..)?).into_owned());
                 match &u.kind {
                     b"\xa9xyz" => info.at = info.at.or_else(|| iso_place(&text(s)?)),
+                    b"meta" => apple(s, &u, &mut said, &mut info.at), // some programs put it here
                     b"\xa9day" => said = said.or_else(|| iso_date(&text(s)?)),
                     _ => {}
                 }
@@ -122,8 +117,18 @@ fn mp4(s: &mut Src<impl Read + Seek>, name: &str, written: i64) -> Option<Info> 
     info.taken = said.or_else(|| Some(wall_clock(unix?, name, written, info.ms)));
     Some(info)
 }
+/// What an iPhone says about date and place wins over the less exact fields.
+fn apple(s: &mut Src<impl Read + Seek>, meta: &Atom, said: &mut Option<i64>, at: &mut Option<(f64, f64)>) {
+    for (key, value) in named_values(s, meta).unwrap_or_default() {
+        match &*key {
+            "com.apple.quicktime.creationdate" => *said = iso_date(&value).or(*said),
+            "com.apple.quicktime.location.ISO6709" => *at = iso_place(&value).or(*at),
+            _ => {}
+        }
+    }
+}
 /// Names and values that iPhones and Macs write into `meta`: a list of names, then values pointing to them by number.
-fn apple(s: &mut Src<impl Read + Seek>, meta: &Atom) -> Option<Vec<(String, String)>> {
+fn named_values(s: &mut Src<impl Read + Seek>, meta: &Atom) -> Option<Vec<(String, String)>> {
     // In MP4 a version comes before the content, in QuickTime it does not.
     let at = if s.get(meta.at + 4, 4)? == b"hdlr" { meta.at } else { meta.at + 4 };
     let meta = Atom { kind: *b"meta", at, end: meta.end };
@@ -230,6 +235,8 @@ fn iso_place(s: &str) -> Option<(f64, f64)> {
 // ---------- playing ----------
 /// One answer never carries more, the player asks for the next piece itself.
 pub const CHUNK: u64 = 2 << 20;
+/// WebKit wants WebM in one go, without asking for a range. A piece would look like a shorter video, so it is all or nothing.
+const WHOLE: u64 = 64 << 20;
 pub struct Part { pub status: u16, pub mime: &'static str, pub range: Option<String>, pub body: Vec<u8> }
 
 /// Serves “/play/12”. Only videos known to the library, by id, like thumbnails.
@@ -237,13 +244,17 @@ pub fn play(lib: &Library, path: &str, range: Option<&str>) -> Part {
     let no = |status, range| Part { status, mime: "text/plain", range, body: vec![] };
     let file = path.strip_prefix("/play/").and_then(|id| id.parse().ok()).and_then(|id| lib.files().file(id)).filter(|f| lib.rules.is_video(&f.path));
     let Some((mut f, len, mime)) = file.and_then(|f| { let o = File::open(&f.path).ok()?; let m = o.metadata().ok()?; m.is_file().then(|| (o, m.len(), mime(&f.path))) }) else { return no(404, None) };
+    if range.is_none() {
+        let mut body = vec![];
+        return if len > WHOLE { no(413, None) } else if f.take(WHOLE).read_to_end(&mut body).is_err() { no(404, None) } else { Part { status: 200, mime, range: None, body } };
+    }
     let Some((from, to)) = piece(range, len) else { return no(416, Some(format!("bytes */{len}"))) };
     let mut body = Vec::with_capacity((to - from) as usize);
     if f.seek(SeekFrom::Start(from)).and_then(|_| f.take(to - from).read_to_end(&mut body)).is_err() || body.is_empty() { return no(404, None) }
-    if range.is_none() && body.len() as u64 == len { return Part { status: 200, mime, range: None, body } }
     Part { status: 206, mime, range: Some(format!("bytes {from}-{}/{len}", from + body.len() as u64 - 1)), body }
 }
 /// Which bytes to send, the end not included. `None` means there is nothing at that place.
+/// A range nobody understands is answered from the start.
 pub fn piece(range: Option<&str>, len: u64) -> Option<(u64, u64)> {
     let (from, to) = match range.and_then(|r| r.trim().strip_prefix("bytes=")?.split(',').next()?.trim().split_once('-')) {
         None => (0, len),

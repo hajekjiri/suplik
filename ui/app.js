@@ -1,7 +1,7 @@
 import { $, call, closeDialog, fold, foto, h, icon, monthName, num, openDialog, plural, toast } from './lib.js'
 import { startGuide, startTour } from './guide.js'
 import * as update from './update.js'
-import { fromN, idsN, isVideo, learn, length, mediaN, player, someN, videosN } from './video.js'
+import { fromN, idsN, isVideo, learn, length, mediaN, player, someN } from './video.js'
 
 const KINDS = [['folder', 'Podle složek'], ['pin', 'Podle místa'], ['calendar', 'Podle data']]
 const KIND_ICON = ['folder', 'pin', 'calendar']
@@ -236,7 +236,7 @@ function fill(t, d) {
     img.onload = () => img.classList.add('ok')
     img.onerror = () => {
       if (!img.isConnected || !img.getAttribute('src')) return
-      if (!d.offline && !d.video && ++tries < 3) return void setTimeout(() => { if (img.isConnected) img.src = foto('thumb', d.id, d.v) + '&r=' + tries }, 400 * tries)
+      if (!d.offline && ++tries < (d.video ? 2 : 3)) return void setTimeout(() => { if (img.isConnected) img.src = foto('thumb', d.id, d.v) + '&r=' + tries }, 400 * tries)
       img.replaceWith(h('div.noimg', icon(d.offline ? 'cloud' : d.video ? 'film' : 'photos'), d.offline ? `${d.video ? 'Video' : 'Fotka'} je jen v cloudu` : d.name))
       if (d.video) t.classList.add('nostill')
     }
@@ -358,7 +358,7 @@ async function showPhoto(morph) {
   const { stage, facts, ids, at, panel } = viewer, id = ids[at], clip = isVideo(id)
   viewer.player?.stop(); viewer.player = null; stage.classList.remove('dim')
   const btn = (bid, ic, label, to) => h('button.round', { id: bid, 'aria-label': label, title: label, disabled: to < 0 || to >= ids.length, onclick: () => move(to - at) }, icon(ic))
-  const thumb = h('img', { alt: '' })
+  const thumb = h('img', { alt: '', onerror: () => { thumb.style.visibility = 'hidden' } })
   if (morph) thumb.style.viewTransitionName = 'foto'
   stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), 'Zpět'), btn('prev', 'left', 'Předchozí', at - 1), btn('next', 'right', 'Další', at + 1))
   const known = details.get(id)
@@ -368,7 +368,7 @@ async function showPhoto(morph) {
   if (!viewer || viewerPhoto() !== id) return
   if (!d) { stage.append(h('div.msg', clip ? 'Tohle video už v počítači není.' : 'Tahle fotka už v počítači není.')); return }
   const load = () => {
-    if (d.video) viewer.player = player(stage, id, { ms: d.video.ms, auto: d.offline, cloud: d.offline })
+    if (d.video) viewer.player = player(stage, id, { name: d.name, ms: d.video.ms, auto: d.offline, cloud: d.offline })
     const img = h('img', { alt: d.name, src: foto('full', id, d.v) })
     img.decode().then(() => { if (viewer && viewerPhoto() === id) thumb.replaceWith(img) }).catch(() => { if (viewer && viewerPhoto() === id && !known && !d.video) stage.append(h('div.msg', icon('photos'), 'Tenhle druh fotky tu neumím zobrazit.')) })
   }
@@ -376,7 +376,7 @@ async function showPhoto(morph) {
   if (d.live) stage.append(liveButton(d))
   const date = new Date(d.sort * 1000).toLocaleDateString('cs', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
   facts.replaceChildren(
-    h('div', icon('calendar'), d.taken ? date : `${date} (podle souboru)`), d.place && h('div', icon('pin'), d.place), d.video?.ms > 0 && h('div', icon('play'), `Délka ${length(d.video.ms)}`), h('div', icon(d.video ? 'film' : 'photos'), d.name),
+    h('div', icon('calendar'), d.taken ? date : `${date} (podle souboru)`), d.place && h('div', icon('pin'), d.place), d.video?.ms ? h('div', icon('play'), `Délka ${length(d.video.ms)}`) : '', h('div', icon(d.video ? 'film' : 'photos'), d.name),
     h('button.plain', { title: d.path, onclick: guard(() => call('reveal', { id })) }, icon('folder'), 'Ukázat ve složce'),
     h('button.plain', { onclick: () => hideFolder(d) }, icon('hide'), 'Nezobrazovat tuto složku'),
     h('button.plain.danger', { onclick: () => askTrash([id]) }, icon('trash'), d.video ? 'Smazat video' : 'Smazat fotku'))

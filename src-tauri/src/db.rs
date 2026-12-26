@@ -159,7 +159,7 @@ impl Db {
                 self.con.last_insert_rowid()
             }
         };
-        if video { self.apply_video(id, &key, f, meta.video)? } else if row.is_some() { self.con.prepare_cached("DELETE FROM videos WHERE photo_id=?")?.execute([id])?; }
+        if video { self.apply_video(id, &key, f, meta.video, row.is_some_and(|r| r.size == f.size && r.mtime == f.mtime))? } else if row.is_some() { self.con.prepare_cached("DELETE FROM videos WHERE photo_id=?")?.execute([id])?; }
         self.con.prepare_cached("DELETE FROM suggestions WHERE photo_id=?")?.execute([id])?;
         for (kind, name) in [self.rules.suggest(&f.path), meta.place, month].iter().enumerate() {
             let k = fold(name);
@@ -169,10 +169,10 @@ impl Db {
         }
         Ok(id)
     }
-    fn apply_video(&self, id: i64, key: &str, f: &Rec, info: Option<video::Info>) -> Result<()> {
+    fn apply_video(&self, id: i64, key: &str, f: &Rec, info: Option<video::Info>, same: bool) -> Result<()> {
         // Not read this time (only in the cloud): keep what we know, unless the file has changed.
         let old = || self.con.prepare_cached("SELECT ms,w,h FROM videos WHERE photo_id=?")?.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional();
-        let (ms, w, h): (i64, i64, i64) = match info { Some(v) => (v.ms, v.w, v.h), None => old()?.unwrap_or_default() };
+        let (ms, w, h): (i64, i64, i64) = match info { Some(v) => (v.ms, v.w, v.h), None if same => old()?.unwrap_or_default(), None => (0, 0, 0) };
         let stem = if video::maybe_live(key, ms, f.size, f.offline) { &key[..key.len() - 4] } else { "" };
         self.con.prepare_cached("INSERT OR REPLACE INTO videos VALUES(?,?,?,?,?)")?.execute(params![id, ms, w, h, stem])?;
         Ok(())
@@ -259,7 +259,8 @@ impl Db {
         d.suggestions = self.con.prepare_cached(&format!("SELECT min(s.kind),s.key,s.name,1 FROM suggestions s WHERE s.photo_id=? AND {OPEN} GROUP BY s.key ORDER BY 1"))?
             .query_map([id], suggestion)?.collect::<Result<_>>()?;
         d.video = self.con.prepare_cached("SELECT ms,w,h FROM videos WHERE photo_id=?")?.query_row([id], |r| Ok(Video { ms: r.get(0)?, w: r.get(1)?, h: r.get(2)? })).optional()?;
-        if d.video.is_none() { d.live = self.live(&[id])?.pop() }
+        // Playing one that is only in the cloud would download it without asking.
+        if d.video.is_none() { d.live = self.live(&[id])?.pop().filter(|v| self.file(*v).is_some_and(|f| !f.offline)) }
         Ok(d)
     }
     pub fn summary(&self, ids: &[i64]) -> Result<Summary> {

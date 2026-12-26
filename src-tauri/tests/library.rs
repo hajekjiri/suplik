@@ -365,7 +365,11 @@ fn plays_pieces_of_known_videos_only() {
     assert_eq!(get(Some("bytes=0-1")), (206, format!("bytes 0-1/{len}"), bytes[..2].to_vec()));
     assert_eq!(get(Some("bytes=100-")), (206, format!("bytes 100-{}/{len}", CHUNK + 99), bytes[100..CHUNK as usize + 100].to_vec()));
     assert_eq!(get(Some("bytes=-7")), (206, format!("bytes {}-{}/{len}", len - 7, len - 1), bytes[len - 7..].to_vec()));
-    assert_eq!(get(None).2.len(), CHUNK as usize); // never the whole file
+    assert_eq!(get(None), (200, String::new(), bytes.clone())); // WebKit asks for a small WebM like this
+    fs::File::create(e.root.join("huge.webm")).unwrap().set_len(3 << 30).unwrap();
+    e.lib.scan().unwrap();
+    let huge = format!("/play/{}", find(&e.lib, "huge")[0]);
+    assert_eq!((play(&e.lib, &huge, None).status, play(&e.lib, &huge, Some("bytes=0-")).body.len()), (413, CHUNK as usize));
     assert_eq!(get(Some(&format!("bytes={len}-"))), (416, format!("bytes */{len}"), vec![]));
     for bad in [format!("/play/{a}"), "/play/999".into(), "/play/../a".into(), "/play/".into(), format!("/thumb/{b}")] { assert_eq!(play(&e.lib, &bad, None).status, 404, "{bad}") }
     fs::remove_file(e.root.join("b.mp4")).unwrap();
