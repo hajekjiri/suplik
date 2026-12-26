@@ -13,7 +13,7 @@ runs:
         for t in ${{ inputs.targets }}; do rustup target add "$t"; done
     - if: runner.os == 'Linux'
       shell: bash
-      run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev patchelf
+      run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev patchelf nasm gstreamer1.0-{alsa,gl,libav,plugins-bad,plugins-good,pulseaudio}
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |

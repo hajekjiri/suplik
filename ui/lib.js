@@ -15,7 +15,8 @@ export async function tile(at) {
 }
 const base = !core ? '/foto' : navigator.userAgent.includes('Windows') ? 'http://foto.localhost' : 'foto://localhost'
 export const foto = (kind, id, v) => `${base}/${kind}/${id}?v=${v}`
-export const video = id => `${base}/play/${id}`
+/** On Linux the player cannot use our own protocol, so the core tells it (a promise) where the file is. */
+export const video = id => core && /Linux/.test(navigator.userAgent) ? call('video_address', { id }) : `${base}/play/${id}`
 
 const ICONS = {
   copies: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>', broom: '<path d="M20 4l-8 8M9 10l5 5M9 10c-3 0-5 2-6 8l3 2 6 1c2-2 3-4 2-6M7 20l2-3"/>', down: '<path d="m5 9 7 7 7-7"/>', up: '<path d="m5 15 7-7 7 7"/>',

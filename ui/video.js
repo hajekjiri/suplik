@@ -106,8 +106,8 @@ export function player(stage, id, { ms = 0, auto = false, live = false, cloud = 
   slow = setTimeout(() => { if (over || v.readyState > 0) return; if (live) return fail(); stage.append(outside(cloud ? 'Video se ještě stahuje z cloudu, u delšího to chvíli trvá. Můžete ho zkusit i v jiném přehrávači.' : 'Video se nedaří načíst. Zkuste ho v přehrávači, který máte v počítači.')) }, cloud ? 15000 : 4000)
   // WebKit gets stuck on MPEG streams (camcorders, DVDs), and then plays nothing else until the program restarts.
   if (/\.(m2?ts|mpe?g)$/i.test(name)) { fail(); return { stop, toggle, video: v } }
-  v.src = address(id)
-  draw()
-  if (auto) toggle()
+  const start = src => { if (over) return; v.src = src; draw(); if (want && v.paused) toggle() }
+  const src = address(id)
+  if (src.then) src.then(start, fail); else start(src)
   return { stop, toggle, video: v }
 }

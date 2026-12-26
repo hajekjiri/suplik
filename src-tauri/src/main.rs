@@ -26,9 +26,14 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
         "open_video" => {
             let id = args["id"].as_i64().unwrap_or(-1);
             let f = state.lib.db().file(id).filter(|f| state.lib.rules.is_video(&f.path)).ok_or("The video is gone.")?;
+            #[cfg(target_os = "linux")]
+            suplik::linux::open(&f.path).map_err(|e| e.to_string())?;
+            #[cfg(not(target_os = "linux"))]
             tauri_plugin_opener::open_path(&f.path, None::<&str>).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
+        #[cfg(target_os = "linux")]
+        "video_address" => suplik::linux::address(&state.lib, args["id"].as_i64().unwrap_or(-1)).map(Value::from).ok_or("The video is gone.".into()),
         "update_install" => {
             let program = update::install(None)?;
             update::relaunch(&program).map_err(|e| e.to_string())?;
@@ -56,6 +61,8 @@ async fn tile(state: State<'_, App>, at: Tile) -> Result<tauri::ipc::Response, S
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    suplik::linux::prepare();
     update::wait_for_old();
     // Update without a window: “--update” takes the latest stable release, “--update 1.2.0” exactly that one.
     let mut args = std::env::args().skip_while(|a| a != "--update");

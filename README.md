@@ -46,6 +46,7 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 | `src-tauri/src/duplicates.rs` | hledání a bezpečné mazání duplicitních fotek |
 | `src-tauri/src/thumbs.rs` | náhledy |
 | `src-tauri/src/video.rs` | údaje z hlavičky videa, jeho náhled a posílání po částech do přehrávače |
+| `src-tauri/src/linux.rs` | přehrávání videí v Linuxu |
 | `src-tauri/src/raw.rs` | hotový náhled a údaje ze souborů RAW |
 | `src-tauri/src/places.rs` | souřadnice na název města, města pro mapu |
 | `src-tauri/src/streets.rs` | stahování a cache ulic pro mapu |
@@ -59,7 +60,8 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 - **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
 - **Cloud.** Fotky uložené jen v OneDrive nebo iCloudu se samy nestahují.
 - **Aktualizace.** U každého vydání je popis s otisky souborů a podpis Ed25519. Program přijme jen to, co podpisu a otisku odpovídá, a když se výměna nepovede, zůstane původní verze.
-- **Videa.** Čte se jen hlavička souboru, i přehrávač dostává video po malých částech. Přehrávání, náhledy i kodeky jsou věcí systému, žádné se nepřibalují. V Linuxu se videa otevírají hlavně v přehrávači systému.
+- **Videa.** Čte se jen hlavička souboru, i přehrávač dostává video po malých částech. Přehrávání, náhledy i kodeky jsou ve Windows a na Macu věcí systému.
+- **Videa v Linuxu.** WebKitGTK je přehrává přes GStreamer, který vlastní protokol okna neumí. Soubor proto čte rovnou z disku doplněk od Tauri (`asset:`) a jádro oknu řekne jen cestu k videu, které zná. Doplňky GStreameru a dekodéry jsou uvnitř AppImage, vybírá a sestavuje je `tools/linux_media.sh`. Jsou to jen části pod LGPL, a proto se FFmpeg sestavuje ze zdrojových kódů. Při spuštění mimo AppImage (`cargo run`) platí, co je v systému.
 - **Živé fotky.** Video MOV do 5 sekund, které leží ve stejné složce jako stejnojmenná fotka HEIC nebo JPG, se neukazuje zvlášť.
 - **HEIC** dekóduje na Macu systém, jinde přibalený [heifer](https://github.com/HarpeLm/Heifer).
 - **Data** jsou ve Windows v `%LOCALAPPDATA%\cz.suplik.app`, na Macu v `~/Library/Application Support/cz.suplik.app`, v Linuxu v `~/.local/share/cz.suplik.app`.
