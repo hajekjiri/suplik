@@ -28,7 +28,8 @@ export function focusDuplicate(key) { focus = key }
 
 function plan(list) {
   const out = list.map(g => { const d = drops(g); return { g, keep: g.copies.filter(c => !d.has(c.id)).map(c => c.id), drop: g.copies.filter(c => d.has(c.id)).map(c => c.id) } }).filter(p => p.drop.length)
-  return { groups: out.map(({ keep, drop }) => ({ keep, drop })), photos: out.length, n: out.reduce((s, p) => s + p.drop.length, 0), size: out.reduce((s, p) => s + p.drop.length * p.g.size, 0), first: out.slice(0, 5).map(p => p.g), tagged: out.some(p => p.g.copies.some(c => p.drop.includes(c.id) && c.tags.length)) }
+  const cloud = out.flatMap(p => p.g.copies.filter(c => c.cloud && p.drop.includes(c.id)).map(c => c.cloud))
+  return { cloud, groups: out.map(({ keep, drop }) => ({ keep, drop })), photos: out.length, n: out.reduce((s, p) => s + p.drop.length, 0), size: out.reduce((s, p) => s + p.drop.length * p.g.size, 0), first: out.slice(0, 5).map(p => p.g), tagged: out.some(p => p.g.copies.some(c => p.drop.includes(c.id) && c.tags.length)) }
 }
 /** What the big button cleans: everything suggested plus whatever the person marked elsewhere. */
 const wanted = () => groups.filter(g => g.kind !== 'left' || choice.has(g.key))
@@ -56,7 +57,7 @@ export function drawDuplicates(busy) {
   if (first) kids.push(card(first), groups.length > 1 ? h('h3.rest', 'Další duplicitní fotky') : null)
   if (clean.length || first?.kind === 'clean') { if (!first) kids.push(h('p.lead', 'Tyhle fotky máte v počítači víckrát a jsou úplně stejné. U každé jsem vybral, která kopie zůstane. Můžete to změnit, nebo rovnou pročistit všechno.')); kids.push(...some(clean)) }
   else if (!first) kids.push(h('div.done', h('img', { src: 'logo.svg', alt: '' }), h('h3', busy ? 'Hledám duplicitní fotky…' : 'Máte uklizeno'), h('p', busy ? 'Porovnávám fotky mezi sebou. Můžete zatím dělat cokoli jiného.' : 'Žádná fotka tu není zbytečně dvakrát. Kdyby se nějaká objevila, dám vědět vlevo.')))
-  kids.push(...folded('backup', backup, `${photosN(backup.length)} i na jiném disku`, 'To bývá záloha, proto je nechávám být.'),
+  kids.push(...folded('backup', backup, `${photosN(backup.length)} i na jiném disku nebo v cloudu`, 'To bývá záloha, proto je nechávám být.'),
     ...folded('left', left, `${plural(left.length, 'fotku', 'fotky', 'fotek')} necháváte víckrát`, 'Rozhodli jste se nechat si všechny kopie.', h('button.second', { onclick: guard(async () => { await call('leave_copies', { ids: [], n: 0 }); await onChange() }) }, 'Znovu nabízet všechny')))
   if (room < 0 || room === 0 && [clean, open.has('backup') ? backup : [], open.has('left') ? left : []].reduce((s, l) => s + l.length, 0) > shown) {
     const end = h('div.sentinel')
@@ -89,7 +90,7 @@ function makeCard(g) {
   return h('article.dup' + (g.key === focus ? '.focus' : ''), { 'aria-label': best.name },
     h('div.shot', img, h('b', `${num(n)}×`)),
     h('div.copies', g.copies.map(c => h('div.copy' + (d.has(c.id) ? '.drop' : ''),
-      h('div.where', { title: c.path }, h('b', c.place), h('small', c.name), c.away && h('small.away', icon('shield'), 'Jiný disk, nejspíš záloha'),
+      h('div.where', { title: c.path }, h('b', c.place), h('small', c.name), c.away && h('small.away', icon(c.cloud ? 'cloud' : 'shield'), c.cloud ? 'V cloudu, nejspíš záloha' : 'Jiný disk, nejspíš záloha'),
         c.tags.length > 0 && h('div.tags', c.tags.slice(0, 3).map(t => h('span.mini', t)), c.tags.length > 3 && h('span.mini', `+${c.tags.length - 3}`))),
       h('button.plain.show', { title: 'Ukázat ve složce', 'aria-label': `Ukázat ve složce ${c.place}`, onclick: guard(() => call('reveal', { id: c.id })) }, icon('folder')),
       h('div.pick', { role: 'group', 'aria-label': `${c.place}, ${c.name}` }, pick(c, false), pick(c, true)))),
@@ -118,7 +119,8 @@ function ask(p) {
   const one = p.n === 1
   openDialog(h('h2', `Dát do Koše ${one ? 'jednu kopii' : copiesN(p.n)}?`),
     h('div.preview', p.first.map(g => h('img', { alt: '', src: foto('thumb', g.copies[0].id, g.copies[0].v) })), p.photos > 5 && h('b', `+${num(p.photos - 5)}`)),
-    h('p', p.photos === 1 ? 'Fotka vám zůstane, zmizí jen to, co je navíc.' : `Všech ${photosN(p.photos)} vám zůstane, zmizí jen to, co je navíc.`, p.tagged && ' Štítky ze smazaných kopií převezme ta, která zůstane.'),
+    h('p', p.photos === 1 ? 'Fotka vám zůstane, zmizí jen to, co je navíc.' : `Všech ${num(p.photos)} fotek vám zůstane, zmizí jen to, co je navíc.`, p.tagged && ' Štítky ze smazaných kopií převezme ta, která zůstane.'),
+    p.cloud.length > 0 && h('p.warn', icon('cloud'), h('span', h('b', p.cloud.length === p.n ? (one ? 'Kopie je v cloudu' : 'Kopie jsou v cloudu') : `V cloudu: ${copiesN(p.cloud.length)}`), ` (${[...new Set(p.cloud)].join(', ')}). Zmizí i odtamtud a z vašich ostatních zařízení.`)),
     h('p', `${one ? 'Kopie zabírá' : 'Kopie zabírají'} ${bytes(p.size)}. Místo se uvolní, až vysypete Koš. Do té doby ${one ? 'ji' : 'je'} z něj můžete vrátit.`),
     h('div.foot', h('button.second', { onclick: closeDialog, autofocus: true }, 'Zpět'), h('button.primary', { onclick: guard(() => clean(p.groups)) }, icon('broom'), one ? 'Dát do Koše' : 'Pročistit')))
 }

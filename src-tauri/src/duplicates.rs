@@ -32,21 +32,29 @@ const BATCH: usize = 25;
 // ---- which copy stays ----
 pub struct Candidate<'a> { pub path: &'a str, pub tagged: bool, pub mtime: i64, pub disk: u64, pub home: bool, pub kept: bool }
 
-/// The order in which copies deserve to stay, and whether each is suggested for deletion. The first one always stays.
-/// Copies on another disk are usually a deliberate backup, so they are never suggested.
-pub fn suggest(rules: &Rules, copies: &[Candidate]) -> Vec<(usize, bool)> {
+#[derive(Debug, PartialEq)]
+pub struct Choice { pub index: usize, /** suggested for deletion */ pub drop: bool, /** on another disk or in a cloud the first one is not in */ pub away: bool }
+/// The order in which copies deserve to stay; the first one always does.
+/// Copies on another disk or in a cloud are usually a deliberate backup, so they are not suggested for deletion.
+/// The other way round is fine: Pictures in Windows are often in OneDrive, and then the copy in Downloads is the needless one.
+pub fn suggest(rules: &Rules, copies: &[Candidate]) -> Vec<Choice> {
+    let clouds: Vec<Option<String>> = copies.iter().map(|c| Some(rules.key(rules.cloud(rules.parent(c.path)?)?.root))).collect();
     let mut order: Vec<usize> = (0..copies.len()).collect();
     order.sort_by_cached_key(|i| {
         let c = &copies[*i];
         let (dir, name) = (rules.parent(c.path).unwrap_or(""), rules.name(c.path));
         let backup = dir.split(rules.sep()).any(|d| has_word(d, &["zaloha", "zalohy", "backup", "backups", "kopie", "copy"]));
         let named = !backup && !rules.suggest(c.path).is_empty();
-        (!c.kept, !c.tagged, !named, backup, copy_name(name), c.mtime, name.len(), c.path.len(), c.path)
+        (!c.kept, !c.tagged, !named, backup, clouds[*i].is_none(), copy_name(name), c.mtime, name.len(), c.path.len(), c.path)
     });
     // The computer itself goes before other disks.
     let disk = order.iter().find(|i| copies[**i].home).or(order.first()).map(|i| copies[*i].disk);
     order.sort_by_key(|i| Some(copies[*i].disk) != disk);
-    order.iter().enumerate().map(|(n, i)| (*i, n > 0 && !copies[*i].kept && Some(copies[*i].disk) == disk)).collect()
+    let first = order.first().map(|i| &clouds[*i]);
+    order.iter().enumerate().map(|(n, i)| {
+        let away = Some(copies[*i].disk) != disk || clouds[*i].is_some() && Some(&clouds[*i]) != first;
+        Choice { index: *i, drop: n > 0 && !copies[*i].kept && !away, away }
+    }).collect()
 }
 fn has_word(text: &str, words: &[&str]) -> bool { fold(text).split(|c: char| !c.is_alphanumeric()).any(|w| words.contains(&w)) }
 /// “IMG (1).jpg”, “IMG – kopie.jpg”, “Copy of IMG.jpg”
@@ -55,14 +63,20 @@ fn copy_name(name: &str) -> bool {
     let numbered = stem.strip_suffix(')').and_then(|s| s.rsplit_once('(')).is_some_and(|(_, n)| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()));
     numbered || has_word(stem, &["kopie", "copy"])
 }
-/// Where a file is, in words: “Stažené”, “Obrázky › Svatba”, “Disk E: › Záloha”.
+/// Where a file is, in words: “Stažené”, “Obrázky › Svatba”, “Disk E: › Záloha”, “OneDrive › Obrázky”.
 pub fn place(rules: &Rules, path: &str) -> String {
     let dir = rules.parent(path).unwrap_or(path);
+    // The system shows these under Czech names, on disk they are in English.
+    const CZECH: [(&str, &str); 5] = [("downloads", "Stažené"), ("pictures", "Obrázky"), ("desktop", "Plocha"), ("documents", "Dokumenty"), ("movies", "Filmy")];
+    let czech = |parts: &mut Vec<&str>| if let Some(p) = parts.first_mut() && let Some(c) = CZECH.iter().find(|c| c.0 == p.to_lowercase()) { *p = c.1 };
+    if let Some(mut c) = rules.cloud(dir) {
+        czech(&mut c.rest);
+        c.rest.insert(0, &c.name);
+        return short(&c.rest);
+    }
     if !rules.home.is_empty() && rules.under(&rules.home, dir) {
         let mut parts: Vec<&str> = dir.split(rules.sep()).skip(rules.home.trim_end_matches(rules.sep()).split(rules.sep()).count()).filter(|p| !p.is_empty()).collect();
-        // The system shows these under Czech names, on disk they are in English.
-        const CZECH: [(&str, &str); 5] = [("downloads", "Stažené"), ("pictures", "Obrázky"), ("desktop", "Plocha"), ("documents", "Dokumenty"), ("movies", "Filmy")];
-        if let Some(p) = parts.first_mut() && let Some(c) = CZECH.iter().find(|c| c.0 == p.to_lowercase()) { *p = c.1 }
+        czech(&mut parts);
         return if parts.is_empty() { "Domovská složka".into() } else { short(&parts) };
     }
     let mut parts: Vec<String> = dir.split(rules.sep()).filter(|p| !p.is_empty()).map(Into::into).collect();
@@ -209,10 +223,10 @@ impl Db {
 
 // ---- groups for the window ----
 #[derive(Serialize, Clone, PartialEq, Debug)]
-pub struct Copy { pub id: i64, v: String, pub name: String, pub path: String, pub place: String, tags: Vec<String>, pub drop: bool, pub away: bool }
+pub struct Copy { pub id: i64, v: String, pub name: String, pub path: String, pub place: String, tags: Vec<String>, pub drop: bool, pub away: bool, /** name of the cloud it is in */ pub cloud: Option<String> }
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
-pub enum Kind { /** something to clean */ Clean, /** only copies on other disks */ Backup, /** the user wants them all */ Left }
+pub enum Kind { /** something to clean */ Clean, /** only copies on other disks and in a cloud */ Backup, /** the user wants them all */ Left }
 #[derive(Serialize, Clone, PartialEq, Debug)]
 pub struct Group { key: String, pub kind: Kind, pub size: i64, sort: i64, pub copies: Vec<Copy> }
 /// `turn` changes with every change of the groups, so the window knows when to ask for them again.
@@ -341,13 +355,11 @@ impl Library {
             path: &r.path, tagged: tags.contains_key(&r.id), mtime: r.mtime, disk: id(r).disk, home: !self.rules.home.is_empty() && self.rules.under(&self.rules.home, &r.path), kept: r.kept,
         }).collect();
         let (mut files, mut copies, mut left) = (HashSet::new(), vec![], true);
-        let order = suggest(&self.rules, &list);
-        let disk = list[order.first()?.0].disk;
-        for (i, drop) in order {
+        for Choice { index: i, drop, away } in suggest(&self.rules, &list) {
             let r = rows[i];
             if !files.insert(id(r)) { continue } // another path to a file that is already here
             left &= r.kept;
-            copies.push(Copy { id: r.id, v: version(r.size, r.mtime), name: r.name.clone(), path: r.path.clone(), place: place(&self.rules, &r.path), tags: tags.get(&r.id).cloned().unwrap_or_default(), drop, away: list[i].disk != disk });
+            copies.push(Copy { id: r.id, v: version(r.size, r.mtime), name: r.name.clone(), path: r.path.clone(), place: place(&self.rules, &r.path), tags: tags.get(&r.id).cloned().unwrap_or_default(), drop, away, cloud: self.rules.parent(&r.path).and_then(|d| self.rules.cloud(d)).map(|c| c.name) });
         }
         if copies.len() < 2 { return None }
         let kind = if copies.iter().any(|c| c.drop) { Kind::Clean } else if left { Kind::Left } else { Kind::Backup };

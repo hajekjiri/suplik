@@ -238,8 +238,8 @@ fn which_copy_stays() {
     let c = |path: &'static str| Candidate { path, tagged: false, mtime: 5, disk: if path.starts_with('C') { 1 } else { 2 }, home: path.starts_with("C:\\Users\\Jana"), kept: false };
     let best = |list: &[Candidate]| -> (String, Vec<String>) {
         let s = suggest(&r, list);
-        assert!(!s[0].1);
-        (list[s[0].0].path.into(), s.iter().filter(|s| s.1).map(|s| list[s.0].path.to_string()).collect())
+        assert!(!s[0].drop);
+        (list[s[0].index].path.into(), s.iter().filter(|s| s.drop).map(|s| list[s.index].path.to_string()).collect())
     };
     let wins = |a: Candidate, b: Candidate| {
         let (pa, pb) = (a.path.to_string(), b.path.to_string());
@@ -268,11 +268,61 @@ fn which_copy_stays() {
     assert_eq!(best(&[Candidate { kept: true, ..c(album) }, Candidate { kept: true, ..c(down) }]).1.len(), 0);
 }
 #[test]
+fn clouds_are_recognised() {
+    let (w, m) = (Rules::new(Os::Windows, "C:\\Users\\Jana"), Rules::new(Os::Mac, "/Users/jana"));
+    for (r, dir, root, name) in [
+        (&w, "C:\\Users\\Jana\\OneDrive\\Obrázky", "C:\\Users\\Jana\\OneDrive", "OneDrive"),
+        (&w, "C:\\Users\\Jana\\OneDrive - Firma s.r.o\\Pictures\\x", "C:\\Users\\Jana\\OneDrive - Firma s.r.o", "OneDrive - Firma s.r.o"),
+        (&w, "C:\\Users\\Jana\\iCloudDrive", "C:\\Users\\Jana\\iCloudDrive", "iCloud Drive"),
+        (&w, "C:\\Users\\Jana\\Pictures\\iCloud Photos\\Photos", "C:\\Users\\Jana\\Pictures\\iCloud Photos", "iCloud Photos"),
+        (&w, "D:\\Dropbox (Rodina)\\Léto", "D:\\Dropbox (Rodina)", "Dropbox (Rodina)"),
+        (&w, "G:\\Můj disk\\Léto", "G:\\Můj disk", "Google Drive"),
+        (&m, "/Users/jana/Library/Mobile Documents/com~apple~CloudDocs/Léto", "/Users/jana/Library/Mobile Documents", "iCloud Drive"),
+        (&m, "/Users/jana/Library/CloudStorage/OneDrive-Personal/Léto", "/Users/jana/Library/CloudStorage/OneDrive-Personal", "OneDrive"),
+        (&m, "/Users/jana/Library/CloudStorage/OneDrive-Firma", "/Users/jana/Library/CloudStorage/OneDrive-Firma", "OneDrive-Firma"),
+        (&m, "/Users/jana/Library/CloudStorage/GoogleDrive-jana@example.com/My Drive/Léto", "/Users/jana/Library/CloudStorage/GoogleDrive-jana@example.com", "Google Drive"),
+        (&m, "/Users/jana/Library/CloudStorage/Box-Box/Léto", "/Users/jana/Library/CloudStorage/Box-Box", "Box"),
+        (&m, "/Users/jana/Dropbox", "/Users/jana/Dropbox", "Dropbox"),
+    ] { let c = r.cloud(dir).expect(dir); assert_eq!((c.root, &*c.name), (root, name)) }
+    for dir in ["C:\\Users\\Jana\\Pictures", "C:\\Users\\Jana\\Můj disk", "C:\\OneDriveTemp", "E:\\Záloha OneDrive"] { assert_eq!(w.cloud(dir), None, "{dir}") }
+    for dir in ["/Users/jana/Library/CloudStorage", "/Users/jana/Pictures/Dropboxy", "/"] { assert_eq!(m.cloud(dir), None, "{dir}") }
+    // The name of a cloud says nothing about the photo.
+    assert_eq!(w.suggest("C:\\Users\\Jana\\OneDrive - Firma\\Pictures\\a.jpg"), "");
+    assert_eq!(w.suggest("C:\\Users\\Jana\\OneDrive - Firma\\Svatba\\a.jpg"), "Svatba");
+    assert_eq!(m.suggest("/Users/jana/Library/Mobile Documents/com~apple~CloudDocs/a.jpg"), "");
+}
+#[test]
+fn cloud_copies_are_not_suggested_against_a_local_one() {
+    let check = |r: &Rules, paths: &[(&str, bool)], keep: &str, drop: &[&str], away: &[&str]| {
+        let mut l: Vec<Candidate> = paths.iter().map(|(p, tagged)| Candidate { path: p, tagged: *tagged, mtime: 5, disk: 1, home: true, kept: false }).collect();
+        for _ in 0..2 {
+            let s = suggest(r, &l);
+            let some = |f: &dyn Fn(&&suplik::duplicates::Choice) -> bool| s.iter().filter(f).map(|c| l[c.index].path).collect::<Vec<_>>();
+            assert_eq!((l[s[0].index].path, some(&|c| c.drop), some(&|c| c.away)), (keep, drop.to_vec(), away.to_vec()));
+            l.reverse();
+        }
+    };
+    let w = Rules::new(Os::Windows, "C:\\Users\\Jana");
+    let (down, album) = ("C:\\Users\\Jana\\Downloads\\a.jpg", "C:\\Users\\Jana\\Pictures\\Svatba\\a.jpg");
+    let (one, one2, firm) = ("C:\\Users\\Jana\\OneDrive\\Obrázky\\a.jpg", "C:\\Users\\Jana\\OneDrive\\Obrázky\\a (1).jpg", "C:\\Users\\Jana\\OneDrive - Firma\\Pictures\\a.jpg");
+    check(&w, &[(album, false), (one, false)], album, &[], &[one]);
+    check(&w, &[(down, false), (one, false)], one, &[down], &[]);
+    check(&w, &[(down, false), (one2, false)], one2, &[down], &[]);
+    check(&w, &[(down, true), (one, false)], down, &[], &[one]);
+    check(&w, &[(one, false), (one2, false)], one, &[one2], &[]);
+    check(&w, &[(album, false), (down, false), (one, false), (one2, false)], album, &[down], &[one, one2]);
+    check(&w, &[(one, true), (firm, false)], one, &[], &[firm]); // two different clouds
+    let m = Rules::new(Os::Mac, "/Users/jana");
+    let (mac, icloud, google) = ("/Users/jana/Pictures/Léto/a.jpg", "/Users/jana/Library/Mobile Documents/com~apple~CloudDocs/a.jpg", "/Users/jana/Library/CloudStorage/GoogleDrive-j@example.com/My Drive/a.jpg");
+    check(&m, &[(mac, false), (icloud, false)], mac, &[], &[icloud]);
+    check(&m, &[("/Users/jana/Downloads/a.jpg", false), (google, false)], google, &["/Users/jana/Downloads/a.jpg"], &[]);
+}
+#[test]
 fn places_in_words() {
     let w = Rules::new(Os::Windows, "C:\\Users\\Jana");
-    for (p, text) in [("C:\\Users\\Jana\\Downloads\\a.jpg", "Stažené"), ("C:\\Users\\Jana\\Pictures\\Svatba\\a.jpg", "Obrázky › Svatba"), ("C:\\Users\\Jana\\a.jpg", "Domovská složka"), ("D:\\1\\2\\3\\4\\a.jpg", "Disk D: › … › 3 › 4"), ("D:\\1\\2\\3\\a.jpg", "Disk D: › 1 › 2 › 3"), ("E:\\a.jpg", "Disk E:"), ("E:\\Záloha\\1\\a.jpg", "Disk E: › Záloha › 1"), ("\\\\nas\\foto\\a.jpg", "nas › foto")] { assert_eq!(place(&w, p), text) }
+    for (p, text) in [("C:\\Users\\Jana\\Downloads\\a.jpg", "Stažené"), ("C:\\Users\\Jana\\Pictures\\Svatba\\a.jpg", "Obrázky › Svatba"), ("C:\\Users\\Jana\\a.jpg", "Domovská složka"), ("D:\\1\\2\\3\\4\\a.jpg", "Disk D: › … › 3 › 4"), ("D:\\1\\2\\3\\a.jpg", "Disk D: › 1 › 2 › 3"), ("E:\\a.jpg", "Disk E:"), ("E:\\Záloha\\1\\a.jpg", "Disk E: › Záloha › 1"), ("C:\\Users\\Jana\\OneDrive - Firma\\Pictures\\Léto\\a.jpg", "OneDrive - Firma › Obrázky › Léto"), ("C:\\Users\\Jana\\OneDrive\\a.jpg", "OneDrive"), ("G:\\Můj disk\\Léto\\a.jpg", "Google Drive › Léto"), ("\\\\nas\\foto\\a.jpg", "nas › foto")] { assert_eq!(place(&w, p), text) }
     let m = Rules::new(Os::Mac, "/Users/jana");
-    for (p, text) in [("/Users/jana/Desktop/x/a.jpg", "Plocha › x"), ("/Volumes/FLASHKA/a.jpg", "Disk FLASHKA"), ("/Volumes/FLASHKA/Léto/a.jpg", "Disk FLASHKA › Léto"), ("/Users/janata/a.jpg", "Users › janata"), ("/a.jpg", "Hlavní složka disku")] { assert_eq!(place(&m, p), text) }
+    for (p, text) in [("/Users/jana/Desktop/x/a.jpg", "Plocha › x"), ("/Users/jana/Library/Mobile Documents/com~apple~CloudDocs/Léto/a.jpg", "iCloud Drive › Léto"), ("/Users/jana/Library/CloudStorage/GoogleDrive-j@example.com/My Drive/Léto/a.jpg", "Google Drive › Léto"), ("/Volumes/FLASHKA/a.jpg", "Disk FLASHKA"), ("/Volumes/FLASHKA/Léto/a.jpg", "Disk FLASHKA › Léto"), ("/Users/janata/a.jpg", "Users › janata"), ("/a.jpg", "Hlavní složka disku")] { assert_eq!(place(&m, p), text) }
 }
 /// A database exactly as version 1.0.0 creates it.
 #[test]
