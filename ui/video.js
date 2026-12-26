@@ -8,6 +8,8 @@ export const learn = ids => { for (const id of ids) videos.add(id) }
 export const isVideo = id => videos.has(id)
 export const videosN = n => plural(n, 'video', 'videa', 'videí')
 export const mediaN = (photos, vids) => !vids ? photosN(photos) : !photos ? videosN(vids) : `${photosN(photos)} a ${videosN(vids)}`
+/** The same in the accusative: “1 fotku a 2 videa” */
+export const someOf = (photos, vids) => [photos && plural(photos, 'fotku', 'fotky', 'fotek'), vids && videosN(vids)].filter(Boolean).join(' a ')
 const count = ids => { const v = ids.filter(isVideo).length; return [ids.length - v, v] }
 /** “3 fotky a 2 videa” */
 export const idsN = ids => mediaN(...count(ids))

@@ -1,13 +1,15 @@
 //! The only way the window talks to the core. Shared by the app and the dev server.
 use crate::db::Filter;
+use crate::duplicates::Plan;
 use crate::library::Library;
-use crate::update;
+use crate::{places, update};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct Args { ids: Vec<i64>, id: i64, name: String, key: String, path: String, filter: Filter, n: i64 }
+pub struct Args { ids: Vec<i64>, id: i64, name: String, key: String, path: String, filter: Filter, area: [f64; 4], n: i64, groups: Vec<Plan> }
 
 pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
     let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
@@ -19,11 +21,13 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
         "state" => {
             let overview = lib.ui().overview().map_err(err)?;
             Ok(json!({
-                "overview": overview, "configured": lib.configured(), "whole": lib.whole(), "folders": lib.folders(), "excluded": lib.excluded(),
+                "overview": overview, "copies": lib.copies.counts(), "configured": lib.configured(), "whole": lib.whole(), "folders": lib.folders(), "excluded": lib.excluded(),
                 "min_size": lib.min_size(), "onboarded": lib.ui().get::<bool>("onboarded").unwrap_or(false), "version": env!("CARGO_PKG_VERSION"), "mac": cfg!(target_os = "macos"),
             }))
         }
         "list" => read!(lib.ui().list(&a.filter)),
+        "map" => read!(lib.ui().map(&a.filter)),
+        "towns" => Ok(json!(places::towns(a.area, a.n.clamp(0, 500) as usize))),
         "details" => read!(lib.ui().details(&a.ids[..a.ids.len().min(500)])),
         "summary" => read!(lib.ui().summary(&a.ids)),
         "live" => read!(lib.ui().live(&a.ids)),
@@ -35,18 +39,17 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
         "rename_tag" => write!(lib.db().rename_tag(a.id, &a.name)),
         "delete_tag" => write!(lib.db().delete_tag(a.id)),
         "trash" => {
-            let left = lib.remove(&a.ids, |files| {
-                #[allow(unused_mut)]
-                let mut bin = trash::TrashContext::default();
-                // Without Finder, so macOS does not ask for another permission.
-                #[cfg(target_os = "macos")]
-                trash::macos::TrashContextExtMacos::set_delete_method(&mut bin, trash::macos::DeleteMethod::NsFileManager);
-                if bin.delete_all(files).is_err() { for f in files { if f.exists() { let _ = bin.delete(f); } } }
-            }).map_err(err)?;
+            let left = lib.remove(&a.ids, to_trash).map_err(err)?;
             Ok(json!({ "left": left }))
         }
         // Only for volumes without a trash, and only after a second confirmation.
-        "delete_forever" => Ok(json!({ "left": lib.remove(&a.ids, |files| for f in files { let _ = std::fs::remove_file(f); }).map_err(err)? })),
+        "delete_forever" => Ok(json!({ "left": lib.remove(&a.ids, forever).map_err(err)? })),
+        "copies" => Ok(json!(*lib.copies.groups())),
+        "copies_of" => Ok(json!(lib.copies.group_of(a.id))),
+        "leave_copies" => read!(lib.leave_copies(&a.ids, a.n != 0)),
+        "clean_copies" => read!(if a.n == 0 { lib.clean(&a.groups, to_trash) } else { lib.clean(&a.groups, forever) }),
+        "clean_progress" => Ok(json!(lib.copies.progress())),
+        "clean_stop" => { lib.copies.stop(); Ok(Value::Null) }
         "onboarded" => write!(lib.db().set("onboarded", &true)),
         "whole" => { let on = a.n != 0; settings(lib, |l| l.db().set("whole", &on)) }
         "add_folder" => {
@@ -75,6 +78,15 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
         _ => Err(format!("Unknown command {cmd}")),
     }
 }
+fn to_trash(files: &[PathBuf]) {
+    #[allow(unused_mut)]
+    let mut bin = trash::TrashContext::default();
+    // Without Finder, so macOS does not ask for another permission.
+    #[cfg(target_os = "macos")]
+    trash::macos::TrashContextExtMacos::set_delete_method(&mut bin, trash::macos::DeleteMethod::NsFileManager);
+    if bin.delete_all(files).is_err() { for f in files { if f.exists() { let _ = bin.delete(f); } } }
+}
+fn forever(files: &[PathBuf]) { for f in files { let _ = std::fs::remove_file(f); } }
 fn settings(lib: &Library, f: impl FnOnce(&Library) -> rusqlite::Result<()>) -> Result<Value, String> {
     f(lib).map_err(|e| e.to_string())?;
     lib.touch();

@@ -34,6 +34,9 @@ pub fn nfc(s: &str) -> String { s.nfc().collect() }
 
 /// For code that has only the file, not the rules of the system.
 pub fn has_video_ext(p: &Path) -> bool { p.extension().and_then(|e| e.to_str()).is_some_and(|e| VIDEO.contains(&&*e.to_ascii_lowercase())) }
+/// A folder synchronised to a cloud: its path, the name people know, and the folders inside it.
+#[derive(Debug, PartialEq)]
+pub struct Cloud<'a> { pub root: &'a str, pub name: String, pub rest: Vec<&'a str> }
 
 #[derive(Clone)]
 pub struct Rules { pub os: Os, pub home: String }
@@ -58,6 +61,32 @@ impl Rules {
         let root_len = if self.os == Os::Windows { 3 } else { 1 };
         if p.len() <= root_len { return None }
         Some(if i < root_len { &p[..root_len.min(p.len())] } else { &p[..i] })
+    }
+    /// The cloud a folder belongs to. Deleting a file there deletes it from the cloud and from other devices too.
+    pub fn cloud<'a>(&self, dir: &'a str) -> Option<Cloud<'a>> {
+        let (mut end, mut above) = (0, String::new());
+        for (i, part) in dir.split(self.sep()).enumerate() {
+            end += part.len() + usize::from(i > 0);
+            let f = fold(part);
+            let provider = above == "cloudstorage"; // ~/Library/CloudStorage/OneDrive-Personal, GoogleDrive-jana@example.com
+            let name = match &*f {
+                "onedrive-personal" => "OneDrive".into(),
+                // “OneDrive - Company” in Windows, “OneDrive-Company” on a Mac
+                _ if f == "onedrive" || f.starts_with("onedrive - ") || provider && f.starts_with("onedrive-") => nfc(part),
+                "mobile documents" | "icloud drive" | "iclouddrive" => "iCloud Drive".into(),
+                "icloud photos" | "icloudphotos" => "iCloud Photos".into(),
+                _ if f == "dropbox" || f.starts_with("dropbox (") => nfc(part),
+                "google drive" | "googledrive" => "Google Drive".into(),
+                _ if provider && f.starts_with("googledrive-") => "Google Drive".into(),
+                // Google Drive in Windows is a disk of its own: G:\My Drive
+                "my drive" | "muj disk" if self.os == Os::Windows && i == 1 => "Google Drive".into(),
+                _ if provider && !f.is_empty() => nfc(part.split('-').next().unwrap_or(part)),
+                _ => { above = f; continue }
+            };
+            let rest = dir[end..].split(self.sep()).filter(|p| !p.is_empty() && !["com~apple~clouddocs", "my drive", "muj disk"].contains(&&*fold(p))).collect();
+            return Some(Cloud { root: &dir[..end], name, rest });
+        }
+        None
     }
     fn ext(&self, p: &str) -> String {
         self.name(p).rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
@@ -109,7 +138,7 @@ impl Rules {
         while let Some(d) = dir {
             let Some(up) = self.parent(d) else { break };
             let top = self.key(up);
-            if self.key(d) == home || top == "/users" || top == "/volumes" || (top.len() == 8 && top.ends_with(":\\users")) { break }
+            if self.key(d) == home || self.cloud(d).is_some_and(|c| c.rest.is_empty()) || top == "/users" || top == "/volumes" || (top.len() == 8 && top.ends_with(":\\users")) { break }
             let name = self.name(d);
             if !self.generic(name) { return nfc(name).trim().to_string() }
             dir = Some(up);

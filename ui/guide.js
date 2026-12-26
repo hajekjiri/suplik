@@ -113,6 +113,7 @@ const STOPS = [
   ['#searchbox', 'Hledání', 'Napište třeba „moře“ nebo „Praha“. Háčky a čárky řešit nemusíte.'],
   ['#side', 'Štítky a návrhy', 'Kliknutím ukážete jen to, co má daný štítek. Čárkovaně jsou návrhy, které čekají na potvrzení.'],
   ['.tile', 'Fotky a videa', 'Kliknutím fotku zvětšíte a video otevřete. Kolečkem v rohu jich vyberete víc a popíšete je najednou.'],
+  ['#mode', 'Fotky, nebo mapa', 'Přepněte na mapu a uvidíte, kde fotky a videa vznikly. Kliknutím na místo ukážete, co je odtud.'],
   ['#rail', 'Časová osa', 'Klikněte na rok a hned jste u starších snímků. Můžete po ní i táhnout myší.'],
   ['#open-help', 'Nápověda', 'Když si nebudete vědět rady, klikněte sem. Najdete tu i celého průvodce.']
 ]

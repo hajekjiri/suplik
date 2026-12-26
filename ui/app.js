@@ -1,13 +1,18 @@
 import { $, call, closeDialog, fold, foto, h, icon, monthName, num, openDialog, plural, toast } from './lib.js'
 import { startGuide, startTour } from './guide.js'
+import { focusMap, openMap, setMap } from './map.js'
 import * as update from './update.js'
 import { fromN, idsN, isVideo, learn, length, mediaN, player, someN } from './video.js'
+import { copiesNote, drawDuplicates, focusDuplicate, showDuplicates } from './duplicates.js'
+import { zoomable } from './zoom.js'
 
 const KINDS = [['folder', 'Podle složek'], ['pin', 'Podle místa'], ['calendar', 'Podle data']]
 const KIND_ICON = ['folder', 'pin', 'calendar']
 const cmdKey = e => e.metaKey || e.ctrlKey
 let state, items = [], rows = [], cols = 1, cell = 200, rev = 0, last = 0
-let filter = { tags: [], suggestion: '', untagged: false, videos: false, text: '' }
+// `area` are boxes on the map, `near` is their name for the heading.
+const NOTHING = { tags: [], suggestion: '', untagged: false, videos: false, text: '', area: [], near: null, duplicates: false }
+let filter = { ...NOTHING }, mode = 'grid'
 const selected = new Set()
 let anchor = -1, focusAt = -1
 let details = new Map(), tiles = new Map(), waiting = new Set()
@@ -23,14 +28,19 @@ function refresh() {
   running = (async () => {
     do {
       again = false
-      const [s, l] = await Promise.all([call('state'), call('list', { filter })])
+      const f = filter, inMap = mode === 'map'
+      const [s, l, m] = await Promise.all([call('state'), f.duplicates ? [] : call('list', { filter }), inMap && call('map', { filter })])
+      if (f !== filter || inMap !== (mode === 'map')) { again = true; continue }
       state = s; items = l; last = Date.now()
       learn(l.filter(r => r[2]).map(r => r[0]))
       if (filter.tags.some(t => !s.overview.tags.some(x => x.id === t))) { filter.tags = []; again = true; continue }
       const alive = new Set(l.map(r => r[0]))
       for (const id of selected) if (!alive.has(id)) selected.delete(id)
       details = new Map(); waiting = new Set()
+      $('mode').hidden = f.duplicates // duplicates have no map
+      await showDuplicates(f.duplicates, s.copies, refresh)
       layout(); drawSide(); drawHeading(); drawSelection()
+      if (inMap) drawMap(m)
     } while (again)
   })().finally(() => { running = null })
   return running
@@ -41,16 +51,42 @@ async function poll() {
     const g = p.progress
     $('status').classList.toggle('up', g.scanning && $('guide').hidden)
     if (g.scanning) $('status').replaceChildren(h('b', g.found ? `Nalezeno: ${mediaN(g.found - g.videos, g.videos)}` : 'Hledám fotky a videa…'), h('small', g.folder))
+    if (scanning !== g.scanning) { scanning = g.scanning; if (mode === 'map') rev = 0 }
     if (p.rev !== rev && (!g.scanning || Date.now() - last > 1500)) { rev = p.rev; await refresh() }
   } catch (e) { console.error(e) }
   setTimeout(poll, 600)
 }
 function setFilter(f) {
-  filter = { tags: [], suggestion: '', untagged: false, videos: false, text: '', ...f }
+  if (f.duplicates && mode === 'map') return setMode('grid', f)
+  filter = { ...NOTHING, ...f }
   if (!filter.text) $('search').value = ''
   selected.clear(); anchor = focusAt = -1
   $('scroller').scrollTop = 0
   return refresh()
+}
+
+// ---------- photos or the map ----------
+let scanning = false
+function setMode(to, f = { ...filter, area: [], near: null }) {
+  mode = to
+  const map = to === 'map'
+  $('wall').hidden = map; $('map').hidden = !map; document.body.classList.toggle('mapping', map)
+  $('as-grid').setAttribute('aria-pressed', String(!map)); $('as-map').setAttribute('aria-pressed', String(map))
+  if (map) openMap()
+  return setFilter(f)
+}
+const toMap = guard(async () => { await setMode('map'); focusMap() })
+function drawMap(m) {
+  const { tags, suggestion, untagged, videos, text } = filter, narrowed = !!(tags.length || suggestion || untagged || videos || text)
+  setMap(m, { total: items.length, videos: items.filter(r => r[2]).length, any: state.overview.videos > 0, key: JSON.stringify([tags, suggestion, untagged, videos, text]), narrowed, scanning }, {
+    all: () => setFilter({}), grid: () => setMode('grid'),
+    area: (area, near) => setMode('grid', { ...filter, area, near }),
+    photo: id => openViewer(0, [id])
+  })
+}
+const place = ({ name, others }) => {
+  const what = state.overview.videos ? 'Fotky a videa' : 'Fotky'
+  return !name ? `${what} z vybraného místa` : others ? `${what}: ${name} a další místa` : `${what} z okolí: ${name}`
 }
 
 // ---------- sidebar ----------
@@ -60,12 +96,13 @@ function drawer(cls, ic, name, n, on, click) {
 }
 function drawSide() {
   const o = state.overview, top = $('side').scrollTop
-  const none = !filter.tags.length && !filter.suggestion && !filter.untagged && !filter.videos
+  const none = !filter.area.length && !filter.tags.length && !filter.suggestion && !filter.untagged && !filter.videos && !filter.duplicates
   const kids = [
     ...updateCard(),
     drawer('', 'photos', everything(), o.total, none && !filter.text, () => setFilter({})),
     ...(o.videos || filter.videos ? [drawer('', 'film', 'Videa', o.videos, filter.videos, () => setFilter({ videos: !filter.videos }))] : []),
     drawer('', 'empty', 'Bez štítku', o.untagged, filter.untagged, () => setFilter({ untagged: true })),
+    ...duplicatesDrawer(),
     h('h2', 'Štítky')
   ]
   if (!o.tags.length) kids.push(h('p', 'Zatím žádné nemáte. Otevřete fotku a napište k ní první, nebo potvrďte některý návrh níže.'))
@@ -83,6 +120,14 @@ function drawSide() {
   })
   $('side').replaceChildren(...kids)
   $('side').scrollTop = top
+}
+
+function duplicatesDrawer() {
+  const { photos, groups } = state.copies
+  if (!groups && !filter.duplicates) return []
+  const d = drawer('', 'copies', 'Duplicitní fotky', photos, filter.duplicates, () => setFilter({ duplicates: true }))
+  if (!photos) d.lastChild.textContent = '' // only backups or copies left on purpose: nothing to nag about
+  return [d]
 }
 
 // ---------- new versions ----------
@@ -135,34 +180,43 @@ async function checkNow(e) {
 // ---------- heading ----------
 const allIds = () => items.map(r => r[0])
 function drawHeading() {
+  if (filter.duplicates) { $('empty').hidden = true; return drawDuplicates(state.copies.busy) }
   const o = state.overview, kids = []
-  const count = h('span.count', idsN(allIds()))
+  const area = filter.area.length > 0
+  // In an area the heading names the place, and what else narrows the photos goes next to their number.
+  const also = area && (filter.tags.length ? ' se štítkem ' + filter.tags.map(id => o.tags.find(t => t.id === id).name).join(' + ') : filter.untagged ? ' bez štítku' : filter.videos ? ', jen videa' : filter.text ? `, hledání: ${filter.text}` : '')
+  const count = h('span.count', idsN(allIds()) + (also || ''), area && filter.suggestion ? ` · ${place(filter.near)}` : null)
+  const every = items.length > 0 && !filter.suggestion && mode === 'grid' && h('button.plain', { onclick: () => { allIds().forEach(i => selected.add(i)); selectionChanged() } }, 'Vybrat vše')
+  if (area) kids.push(h('button.second', { onclick: toMap }, icon('back'), 'Zpět na mapu'), h('i.break'))
   if (filter.suggestion) {
     const s = o.suggestions.find(s => s.key === filter.suggestion)
-    const name = s?.name ?? ''
-    if (!s) return void setFilter({})
+    const name = s?.name ?? '', rest = { area: filter.area, near: filter.near }
+    if (!s) return void setFilter(rest)
     kids.push(h('h2', `Patří sem štítek „${name}“?`), count,
-      h('button.primary', { onclick: guard(async () => { const ids = allIds(); tagged(await call('accept', { ids, key: s.key }), ids); await setFilter({}) }) }, icon('check'), items.length === 1 ? 'Ano, přidat' : `Ano, přidat všem (${num(items.length)})`),
-      h('button.second', { onclick: guard(async () => { const r = await call('dismiss', { ids: allIds(), key: s.key }); toast(`Návrh „${r.name}“ už se nebude ukazovat.`, undo); await setFilter({}) }) }, 'Ne, nenabízet'))
-  } else if (filter.tags.length) {
+      h('button.primary', { onclick: guard(async () => { const ids = allIds(); tagged(await call('accept', { ids, key: s.key }), ids); await setFilter(rest) }) }, icon('check'), items.length === 1 ? 'Ano, přidat' : `Ano, přidat všem (${num(items.length)})`),
+      h('button.second', { onclick: guard(async () => { const r = await call('dismiss', { ids: allIds(), key: s.key }); toast(`Návrh „${r.name}“ už se nebude ukazovat.`, undo); await setFilter(rest) }) }, 'Ne, nenabízet'))
+  } else if (area) kids.push(h('h2', place(filter.near)), count)
+  else if (filter.tags.length) {
     const tags = filter.tags.map(id => o.tags.find(t => t.id === id))
     kids.push(h('h2', tags.map(t => t.name).join(' + ')), count)
     if (tags.length === 1) kids.push(h('button.plain', { onclick: () => renameTag(tags[0]) }, 'Přejmenovat'), h('button.plain.danger', { onclick: () => deleteTag(tags[0]) }, 'Smazat štítek'))
   } else kids.push(h('h2', filter.text ? `Hledání: ${filter.text}` : filter.untagged ? (o.videos ? 'Bez štítku' : 'Fotky bez štítku') : filter.videos ? 'Videa' : everything()), count)
-  if (items.length && !filter.suggestion) kids.push(h('button.plain', { onclick: () => { allIds().forEach(i => selected.add(i)); selectionChanged() } }, 'Vybrat vše'))
-  $('heading').replaceChildren(...kids)
+  if (every) kids.push(every)
+  $('heading').replaceChildren(...kids); $('heading').classList.toggle('area', area)
 
   const e = $('empty')
   e.hidden = items.length > 0
   if (items.length) return
   const logo = h('img', { src: 'logo.svg', alt: '' })
-  if (o.total) e.replaceChildren(logo, h('h3', filter.untagged ? (o.videos ? 'Všechno má štítek' : 'Všechny fotky mají štítek') : 'Nic jsem nenašel'), h('p', filter.text ? 'Zkuste kratší slovo nebo jen jeho začátek.' : 'Tady zatím nic není.'), h('button.primary', { onclick: () => setFilter({}) }, 'Ukázat všechno'))
+  if (area) e.replaceChildren(logo, h('h3', 'Tady už nic není'), h('button.primary', { onclick: toMap }, 'Zpět na mapu'))
+  else if (o.total) e.replaceChildren(logo, h('h3', filter.untagged ? (o.videos ? 'Všechno má štítek' : 'Všechny fotky mají štítek') : 'Nic jsem nenašel'), h('p', filter.text ? 'Zkuste kratší slovo nebo jen jeho začátek.' : 'Tady zatím nic není.'), h('button.primary', { onclick: () => setFilter({}) }, 'Ukázat všechno'))
   else e.replaceChildren(logo, h('h3', 'Šuplík je zatím prázdný'), h('p', 'Vyberte, kde mám hledat fotky a videa. Najdou se samy a budou se samy doplňovat.'), h('button.primary', { onclick: settings }, icon('folder'), 'Vybrat, kde hledat'))
 }
 
 // ---------- grid (only what is visible gets drawn) ----------
 const GAP = 12, HEAD = 56, PAD = 18 + 74 // left margin, and room for the timeline on the right
 function layout() {
+  if (mode === 'map') return
   const width = $('scroller').clientWidth - PAD, want = Number($('size').value)
   cols = Math.max(1, Math.floor((width + GAP) / (want + GAP)))
   cell = (width - GAP * (cols - 1)) / cols
@@ -336,8 +390,8 @@ function transition(from, change) {
   t.ready.catch(() => {})
 }
 const viewerPhoto = () => viewer.ids[viewer.at]
-function openViewer(i) {
-  const ids = allIds(), tile = tiles.get(ids[i])
+function openViewer(i, ids = allIds()) {
+  const tile = mode === 'grid' && tiles.get(ids[i])
   const stage = h('div', { id: 'stage' }), info = h('div', { id: 'info' })
   const panel = tagPanel(() => [viewerPhoto()], name => {
     if (!name) return
@@ -346,37 +400,40 @@ function openViewer(i) {
   })
   const hintTitle = h('h3', 'Hodí se některý?'), tagTitle = h('h3'), quickTitle = h('h3', 'Naposledy použité')
   panel.after = s => { const it = isVideo(viewerPhoto()) ? 'Toto video' : 'Tato fotka'; tagTitle.textContent = s.tags.length ? `${it} má štítky` : `${it} zatím nemá štítek`; hintTitle.hidden = !s.suggestions.length; quickTitle.hidden = panel.quick.hidden }
-  const facts = h('div.facts')
-  info.append(h('h2', 'Štítky'), panel.form, tagTitle, panel.tags, hintTitle, panel.hints, quickTitle, panel.quick, facts)
-  viewer = { ids, at: i, panel, stage, facts }
+  const facts = h('div.facts'), twin = h('div')
+  info.append(h('h2', 'Štítky'), panel.form, tagTitle, panel.tags, hintTitle, panel.hints, quickTitle, panel.quick, twin, facts)
+  viewer = { ids, at: i, panel, stage, facts, twin, zoom: zoomable(stage) }
+  document.activeElement?.blur() // the map underneath would keep taking the keys
   transition(tile?.firstChild, () => {
     $('viewer').replaceChildren(stage, info); $('viewer').hidden = false; document.body.classList.add('viewing')
     showPhoto(tile && !document.hidden)
   })
 }
 async function showPhoto(morph) {
-  const { stage, facts, ids, at, panel } = viewer, id = ids[at], clip = isVideo(id)
+  const { stage, facts, ids, at, panel, zoom } = viewer, id = ids[at], clip = isVideo(id)
   viewer.player?.stop(); viewer.player = null; stage.classList.remove('dim')
   const btn = (bid, ic, label, to) => h('button.round', { id: bid, 'aria-label': label, title: label, disabled: to < 0 || to >= ids.length, onclick: () => move(to - at) }, icon(ic))
   const thumb = h('img', { alt: '', onerror: () => { thumb.style.visibility = 'hidden' } })
   if (morph) thumb.style.viewTransitionName = 'foto'
-  stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), 'Zpět'), btn('prev', 'left', 'Předchozí', at - 1), btn('next', 'right', 'Další', at + 1))
+  zoom.start()
+  stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), mode === 'map' ? 'Zpět na mapu' : 'Zpět'), btn('prev', 'left', 'Předchozí', at - 1), btn('next', 'right', 'Další', at + 1), ...(clip ? [] : zoom.controls))
   const known = details.get(id)
   if (known) thumb.src = foto('thumb', id, known.v)
   panel.update()
   const d = known ?? (await call('details', { ids: [id] }))[0]
   if (!viewer || viewerPhoto() !== id) return
+  drawTwin(id)
   if (!d) { stage.append(h('div.msg', clip ? 'Tohle video už v počítači není.' : 'Tahle fotka už v počítači není.')); return }
   const load = () => {
     if (d.video) viewer.player = player(stage, id, { name: d.name, ms: d.video.ms, auto: d.offline, cloud: d.offline })
     const img = h('img', { alt: d.name, src: foto('full', id, d.v) })
-    img.decode().then(() => { if (viewer && viewerPhoto() === id) thumb.replaceWith(img) }).catch(() => { if (viewer && viewerPhoto() === id && !known && !d.video) stage.append(h('div.msg', icon('photos'), 'Tenhle druh fotky tu neumím zobrazit.')) })
+    img.decode().then(() => { if (viewer && viewerPhoto() === id) { thumb.replaceWith(img); zoom.update(foto('thumb', id, d.v)) } }).catch(() => { if (viewer && viewerPhoto() === id && !known && !d.video) stage.append(h('div.msg', icon('photos'), 'Tenhle druh fotky tu neumím zobrazit.')) })
   }
   if (d.offline) { thumb.remove(); stage.append(h('div.msg', icon('cloud'), h('p', d.video ? 'Video je uložené jen v cloudu. Přehrání ho stáhne do počítače.' : 'Fotka je uložená jen v cloudu. Zobrazení ji stáhne do počítače.'), h('button.primary', { onclick: e => { e.target.closest('.msg').remove(); stage.prepend(thumb); load() } }, d.video ? 'Přehrát' : 'Zobrazit'))) } else load()
   if (d.live) stage.append(liveButton(d))
-  const date = new Date(d.sort * 1000).toLocaleDateString('cs', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+  const date = new Date(d.sort * 1000).toLocaleDateString('cs', { day: 'numeric', month: 'long', year: 'numeric', timeZone: d.taken || d.video ? 'UTC' : undefined }) // photos and videos carry local time, files an exact moment
   facts.replaceChildren(
-    h('div', icon('calendar'), d.taken ? date : `${date} (podle souboru)`), d.place && h('div', icon('pin'), d.place), d.video?.ms ? h('div', icon('play'), `Délka ${length(d.video.ms)}`) : '', h('div', icon(d.video ? 'film' : 'photos'), d.name),
+    h('div', icon('calendar'), d.taken ? `${d.video ? 'Natočeno' : 'Vyfoceno'} ${date}` : h('span', `Soubor uložen ${date}`, h('small', unknownDate(d)))), d.place && h('div', icon('pin'), d.place), d.video?.ms ? h('div', icon('play'), `Délka ${length(d.video.ms)}`) : '', h('div', icon(d.video ? 'film' : 'photos'), d.name),
     h('button.plain', { title: d.path, onclick: guard(() => call('reveal', { id })) }, icon('folder'), 'Ukázat ve složce'),
     h('button.plain', { onclick: () => hideFolder(d) }, icon('hide'), 'Nezobrazovat tuto složku'),
     h('button.plain.danger', { onclick: () => askTrash([id]) }, icon('trash'), d.video ? 'Smazat video' : 'Smazat fotku'))
@@ -385,10 +442,16 @@ async function showPhoto(morph) {
 function liveButton(d) {
   const b = h('button.plain', { id: 'live', title: 'K téhle fotce telefon natočil i krátké video', onclick: () => {
     if (viewer.player) { viewer.player.stop(); viewer.player = null; return b.classList.remove('on') }
-    b.classList.add('on')
+    b.classList.add('on'); viewer.zoom.reset()
     viewer.player = player(viewer.stage, d.live, { auto: true, live: true, onend: failed => { b.classList.remove('on'); if (viewer) viewer.player = null; if (failed) toast('Video k téhle fotce tu přehrát neumím.') } })
   } }, icon('live'), 'Živá fotka')
   return b
+}
+const unknownDate = d => d.video ? (d.offline ? 'Až bude video stažené v počítači, podívám se, kdy bylo natočené.' : 'Ve videu jsem nenašel, kdy bylo natočené.')
+  : d.offline ? 'Až bude fotka stažená v počítači, podívám se, kdy byla vyfocená.' : 'Ve fotce jsem nenašel, kdy byla vyfocená.'
+async function drawTwin(id) {
+  const note = await copiesNote(id, key => { closeViewer(); focusDuplicate(key); setFilter({ duplicates: true }) }).catch(() => null)
+  if (viewer && viewerPhoto() === id) viewer.twin.replaceChildren(...note ? [note] : [])
 }
 function move(by) {
   const to = viewer.at + by
@@ -398,10 +461,10 @@ function move(by) {
 }
 function closeViewer() {
   const id = viewerPhoto(), i = items.findIndex(r => r[0] === id)
-  if (i >= 0) reveal(i)
   viewer.player?.stop()
-  const img = viewer.stage.querySelector('img'), tile = tiles.get(id)
-  transition(img, () => { $('viewer').hidden = true; document.body.classList.remove('viewing'); $('viewer').replaceChildren(); viewer = null; if (tile) { tile.firstChild.style.viewTransitionName = 'foto'; tile.focus({ preventScroll: true }) } })
+  if (i >= 0 && mode === 'grid') reveal(i)
+  const img = viewer.stage.querySelector(':scope > img'), tile = mode === 'grid' && tiles.get(id)
+  transition(viewer.zoom.enlarged() ? viewer.stage : img, () => { $('viewer').hidden = true; document.body.classList.remove('viewing'); $('viewer').replaceChildren(); viewer = null; if (tile) { tile.firstChild.style.viewTransitionName = 'foto'; tile.focus({ preventScroll: true }) } else if (mode === 'map') focusMap() })
 }
 function reveal(i) {
   const r = rows.find(r => i >= r.from && i < r.to), s = $('scroller')
@@ -551,31 +614,36 @@ function help() {
   const key = state.mac ? '⌘' : 'Ctrl'
   openDialog(h('h2', 'Nápověda'),
     h('button.primary.replay', { onclick: () => { closeDialog(); guide(true) } }, icon('play'), 'Pustit průvodce znovu'),
-    h('button.second.replay', { onclick: () => { closeDialog(); setFilter({}).then(startTour) } }, icon('search'), 'Ukázat, kde co je'),
+    h('button.second.replay', { onclick: () => { closeDialog(); setMode('grid', {}).then(startTour) } }, icon('search'), 'Ukázat, kde co je'),
     q('Jak přidám štítek?', 'Klikněte na fotku, vpravo napište slovo a stiskněte Přidat.', 'Když chcete popsat víc fotek najednou, najeďte na ně a klikněte na kolečko v rohu. Dole se objeví lišta, kde štítek přidáte všem.', 'Celou řadu fotek označíte rychle: označte první, podržte Shift a klikněte na poslední.'),
+    q('Jak si fotku přiblížím?', 'Otevřete ji a vpravo nahoře klikněte na lupu. Jde to i kolečkem myši nebo dvojklikem na místo, které chcete vidět zblízka.', 'V malém okénku uvidíte, kterou část fotky si právě prohlížíte. Posunete se tažením fotky nebo rámečku v okénku. Celou fotku vrátíte křížkem.'),
     q('Jak smažu fotku nebo video?', 'Otevřete je a vpravo dole klikněte na Smazat. Víc najednou nejdřív označte a pak klikněte na Smazat v dolní liště.', 'Přesunou se do Koše v počítači. Když je z něj obnovíte, vrátí se do Šuplíku i se štítky.'),
     q('Jak pustím video?', 'Videa jsou mezi fotkami podle data a mají v rohu trojúhelník a délku. Klikněte na video a potom na velké tlačítko uprostřed.', 'Když některé Šuplík přehrát neumí, nabídne tlačítko Otevřít v přehrávači a pustí ho v programu, který na videa máte v počítači.', 'Živé fotky z iPhonu mají nahoře tlačítko Živá fotka, kterým se rozhýbou.'),
+    q('Co jsou duplicitní fotky?', 'Fotky, které máte v počítači víckrát a jsou úplně stejné. Najdu je sám a ukážu je vlevo pod položkou Duplicitní fotky.', 'U každé vyberu, která kopie zůstane, a ostatní jedním tlačítkem přesunete do Koše. Jedna zůstane vždycky a převezme i jejich štítky.', 'Kopie na jiném disku nebo v cloudu, třeba na OneDrivu, bývá záloha, proto ji ke smazání sám nenavrhuji.', 'Stejně hlídám i videa, která máte víckrát.'),
     q('Jak se dostanu ke starým fotkám?', 'Vpravo je časová osa s roky. Klikněte na rok nebo po ní táhněte myší.'),
+    q('Kde jsou fotky na mapě?', 'Nahoře přepněte z Fotky na Mapa. Kde mapa svítí nejvíc, tam je nejvíc fotek. Přibližte ji kolečkem myši nebo tlačítkem plus a místo světla uvidíte náhledy.', 'Když na místo kliknete, ukážu fotky odtud. Tlačítkem Zpět na mapu se vrátíte tam, kde jste byli.', 'Na mapě jsou jen fotky, které mají uloženou polohu. Ukládá ji hlavně telefon. Fotky uložené jen v cloudu se na mapě objeví, až budou v počítači.', 'Fotky zůstávají v počítači. Když mapu přiblížíte až k ulicím, stahuje se z internetu ze služby OpenFreeMap a ta vidí, jaké místo si prohlížíte. Bez internetu funguje mapa bez ulic.'),
     q('Co jsou čárkované návrhy?', 'Štítky, které by se mohly hodit: název složky, místo a měsíc pořízení. Dokud návrh nepotvrdíte, nic se nepřidá.'),
     q('Stane se něco s mými fotkami a videi?', 'Bez vás ne. Šuplík je neupravuje ani nikam neposílá a do Koše dá jen to, co sami smažete. Štítky si ukládá zvlášť, takže je v jiných programech neuvidíte.'),
     q('Fotka nebo video se tu neukazuje', 'Podívejte se tlačítkem Složky, jestli tu složku prohledávám. Obrázky menší než 20 kB vynechávám, aby se sem nepletly ikonky.'),
     q('Přesunul jsem fotky jinam', 'To nevadí, štítky jim zůstanou. Fotky z odpojeného disku se vrátí, jakmile ho znovu připojíte.'),
     h('h3', 'Zkratky na klávesnici'),
-    h('dl', [['← →', 'předchozí a další'], ['Mezerník', 'přehrát a pozastavit video'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
+    h('dl', [['← →', 'předchozí a další'], ['Mezerník', 'přehrát a pozastavit video'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['+ −', 'přiblížit a oddálit fotku'], ['0', 'zobrazit celou fotku'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
     h('h3', 'Verze'),
     h('div.item', h('span', `Šuplík ${state.version}`), h('button.plain', { onclick: checkNow }, 'Zjistit novou verzi')),
     h('label.item', h('input', { type: 'checkbox', checked: update.enabled(), onchange: e => { update.setEnabled(e.target.checked); drawSide(); autoUpdate() } }), h('span', 'Jednou denně se podívat na GitHub, jestli nevyšla nová verze. O vás ani o fotkách se nic neposílá.')),
-    h('p', h('small', `Názvy míst: GeoNames.org, licence CC BY 4.0.`), ' ', h('button.more', { onclick: licences }, 'Licence')),
+    h('p', h('small', `Názvy míst: GeoNames.org, licence CC BY 4.0. Mapa: Natural Earth, ulice © přispěvatelé OpenStreetMap a OpenMapTiles, stahované z OpenFreeMap.`), ' ', h('button.more', { onclick: licences }, 'Licence')),
     foot(h('button.second', { onclick: closeDialog }, 'Zavřít')))
 }
 const licences = guard(async () => { openDialog(h('h2', 'Licence'), h('pre', await (await fetch('licenses.txt')).text()), foot(h('button.primary', { onclick: help }, 'Zpět'))); $('dialog').scrollTop = 0 })
 function guide(replay) {
-  startGuide(async tour => { await setFilter({}); if (tour) requestAnimationFrame(() => startTour()) }, replay)
+  startGuide(async tour => { await setMode('grid', {}); if (tour) requestAnimationFrame(() => startTour()) }, replay)
 }
 
 // ---------- controls ----------
 $('open-settings').onclick = settings
 $('open-help').onclick = help
+$('as-map').onclick = () => { if (mode !== 'map') toMap() }
+$('as-grid').onclick = () => { if (mode === 'map') setMode('grid') }
 $('dialog').onclick = e => { if (e.target === $('dialog') && !installing) closeDialog() }
 $('dialog').oncancel = e => { if (installing) e.preventDefault() }
 let typing
@@ -592,23 +660,26 @@ new ResizeObserver(() => { if (state) layout() }).observe($('scroller'))
 addEventListener('keydown', e => {
   if ($('dialog').open || !$('guide').hidden || !$('tour').hidden) return
   const panel = viewer?.panel ?? selPanel, inInput = e.target.matches('input:not([type=range])')
+  if (viewer?.zoom.key(e, inInput)) return e.preventDefault()
   if (cmdKey(e)) {
     const k = e.key.toLowerCase()
     if (k === 'f' && !viewer) { e.preventDefault(); $('search').select() }
     else if (k === 'z' && !inInput) { e.preventDefault(); undo() }
-    else if (k === 'a' && !inInput && !viewer) { e.preventDefault(); allIds().forEach(i => selected.add(i)); selectionChanged() }
+    else if (k === 'a' && !inInput && !viewer && mode === 'grid') { e.preventDefault(); allIds().forEach(i => selected.add(i)); selectionChanged() }
     return
   }
   if (e.key === 'Escape') {
     if (inInput && e.target.value) { e.target.value = ''; e.target.dispatchEvent(new Event('input')) }
-    else if (viewer) closeViewer()
+    else if (viewer) { if (!viewer.zoom.reset()) closeViewer() }
     else if (selected.size) { selected.clear(); selectionChanged() }
+    else if (filter.area.length) toMap()
     return
   }
   if (inInput && !(viewer && !e.target.value && e.key.startsWith('Arrow'))) return
   if (panel && /^[1-9]$/.test(e.key)) { const n = panel.quickNames[e.key - 1]; if (n) panel.add(n); return }
   if (panel && e.key.toLowerCase() === 't') { e.preventDefault(); panel.input.focus(); return }
   if ((e.key === 'Delete' || e.key === 'Backspace') && (viewer || selected.size)) { e.preventDefault(); askTrash(viewer ? [viewerPhoto()] : [...selected]); return }
+  if (!viewer && mode === 'map') return
   if (!viewer && (e.key === 'PageDown' || e.key === 'PageUp')) { e.preventDefault(); $('scroller').scrollTop += (e.key === 'PageDown' ? 0.9 : -0.9) * $('scroller').clientHeight; return }
   const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key]
   if (viewer) {

@@ -20,10 +20,11 @@ pub fn maybe_live(path: &str, ms: i64, size: i64, offline: bool) -> bool {
 }
 
 // ---------- header ----------
-pub fn read(path: &Path) -> Info {
-    let Ok(file) = File::open(path) else { return Info::default() };
+/// An error means the disk did not give us the file; a video that says nothing is an empty `Info`.
+pub fn read(path: &Path) -> std::io::Result<Info> {
+    let file = File::open(path)?;
     let written = file.metadata().ok().and_then(|m| m.modified().ok()?.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-    parse(file, &path.file_name().unwrap_or_default().to_string_lossy(), written).unwrap_or_default()
+    Ok(parse(file, &path.file_name().unwrap_or_default().to_string_lossy(), written).unwrap_or_default())
 }
 /// The container is recognised by content, phones and programs do mix up extensions.
 pub fn parse(file: impl Read + Seek, name: &str, written: i64) -> Option<Info> {

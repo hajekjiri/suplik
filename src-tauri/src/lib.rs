@@ -1,11 +1,13 @@
 pub mod api;
 pub mod db;
 pub mod disks;
+pub mod duplicates;
 pub mod library;
 pub mod meta;
 pub mod places;
 pub mod raw;
 pub mod rules;
+pub mod streets;
 pub mod thumbs;
 pub mod update;
 pub mod video;
@@ -23,7 +25,7 @@ pub fn open(data: &Path, home: &str) -> Result<Arc<library::Library>, Box<dyn st
     let file = data.join("suplik.db");
     let db = db::Db::open(&file, rules.clone())?;
     backup(&db, &data.join("backups"));
-    Ok(library::Library::new(db, db::Db::reader(&file, rules.clone())?, db::Db::reader(&file, rules.clone())?, rules))
+    Ok(library::Library::new(db, db::Db::reader(&file, rules.clone())?, db::Db::reader(&file, rules.clone())?, db::Db::reader(&file, rules.clone())?, rules))
 }
 /// Tags are the only thing that cannot be read from disk again, hence a daily backup; the last five are kept.
 fn backup(db: &db::Db, dir: &Path) {
