@@ -280,3 +280,144 @@ fn trash_really_holds_the_file() {
         assert_eq!(all(&e.lib), [id]);
     }
 }
+/// A JPEG with only GPS in its EXIF, in whole degrees; `pad` changes the content but not the size.
+fn photo_at(p: &Path, lat: i32, lon: i32, pad: u8) {
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let mut t = b"II*\0\x08\0\0\0".to_vec();
+    let entry = |tag: u16, kind: u16, n: u32, v: u32| [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &n.to_le_bytes(), &v.to_le_bytes()].concat();
+    t.extend([&1u16.to_le_bytes()[..], &entry(0x8825, 4, 1, 26), &[0; 4]].concat());
+    let letter = |c: u8| u32::from(c);
+    t.extend([&4u16.to_le_bytes()[..], &entry(1, 2, 2, letter(if lat < 0 { b'S' } else { b'N' })), &entry(2, 5, 3, 80), &entry(3, 2, 2, letter(if lon < 0 { b'W' } else { b'E' })), &entry(4, 5, 3, 104), &[0; 4]].concat());
+    for deg in [lat, lon] { for (a, b) in [(deg.unsigned_abs(), 1u32), (0, 1), (0, 1)] { t.extend(a.to_le_bytes()); t.extend(b.to_le_bytes()) } }
+    let mut b = vec![];
+    image::codecs::jpeg::JpegEncoder::new(&mut b).encode_image(&RgbImage::new(64, 48)).unwrap();
+    let exif = [&[0xff, 0xe1][..], &(t.len() as u16 + 8).to_be_bytes(), b"Exif\0\0", &t].concat();
+    fs::write(p, [&b[..2], &exif, &b[2..], &[pad; 9]].concat()).unwrap();
+}
+fn on_map(l: &Library, f: &Filter) -> Vec<(i64, f64, f64)> {
+    let map = serde_json::to_value(l.ui().map(f).unwrap()).unwrap();
+    map["photos"].as_array().unwrap().iter().map(|p| (p[0].as_i64().unwrap(), p[1].as_f64().unwrap(), p[2].as_f64().unwrap())).collect()
+}
+fn area(l: &Library, boxes: &[[f64; 4]]) -> Vec<i64> { l.ui().list(&Filter { area: boxes.to_vec(), ..Default::default() }).unwrap().iter().map(|r| r.0).collect() }
+
+#[test]
+fn map_and_area() {
+    let e = env();
+    for (name, lat, lon) in [("praha", 50, 14), ("fiji-w", -17, 179), ("fiji-e", -17, -179), ("line", -16, 180), ("pole", 90, 0), ("zero", 0, 0)] { photo_at(&e.root.join(format!("{name}.jpg")), lat, lon, 0) }
+    photo(&e.root.join("plain.jpg"), 1);
+    e.lib.scan().unwrap();
+    let id = |n: &str| find(&e.lib, n)[0];
+    let sorted = |mut v: Vec<i64>| { v.sort(); v };
+    assert_eq!(on_map(&e.lib, &Filter::default()).len(), 5); // zeros are not a place
+    assert_eq!(on_map(&e.lib, &Filter { text: "praha".into(), ..Default::default() }), [(id("praha"), 50.0, 14.0)]);
+    assert_eq!(area(&e.lib, &[[14.0, 50.0, 15.0, 51.0]]), [id("praha")]);
+    assert!(area(&e.lib, &[[13.0, 49.0, 14.0, 50.0]]).is_empty()); // the north and east edges belong to the neighbour
+    assert_eq!(sorted(area(&e.lib, &[[178.0, -20.0, -178.0, -10.0]])), sorted(vec![id("fiji-w"), id("fiji-e"), id("line")]));
+    assert_eq!(sorted(area(&e.lib, &[[14.0, 50.0, 15.0, 51.0], [-180.0, 80.0, 180.0, 91.0]])), sorted(vec![id("praha"), id("pole")]));
+    assert_eq!(area(&e.lib, &[[-180.0, -91.0, 180.0, 91.0]]).len(), 5);
+    let near = Filter { area: vec![[14.0, 50.0, 15.0, 51.0]], untagged: true, ..Default::default() };
+    assert_eq!(e.lib.ui().list(&near).unwrap().len(), 1);
+    let praha = [id("praha")];
+    e.lib.db().add_tag(&praha, "Výlet").unwrap();
+    assert!(e.lib.ui().list(&near).unwrap().is_empty());
+    let r = suplik::api::call(&e.lib, "list", serde_json::json!({ "filter": { "area": [[14, 50, 15, 51]], "near": "Praha" } })).unwrap();
+    assert_eq!(r[0][0], id("praha"));
+    let towns = suplik::api::call(&e.lib, "towns", serde_json::json!({ "area": [13, 49.5, 16, 51], "n": 2 })).unwrap();
+    assert_eq!(towns[0][0], "Praha");
+    assert_eq!(towns.as_array().unwrap().len(), 2);
+}
+const SCHEMA_1_0_0: &str = "
+CREATE TABLE IF NOT EXISTS photos(
+  id INTEGER PRIMARY KEY, path TEXT NOT NULL, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, search TEXT NOT NULL,
+  size INTEGER NOT NULL, mtime INTEGER NOT NULL, offline INTEGER NOT NULL, missing INTEGER NOT NULL DEFAULT 0,
+  taken INTEGER, place TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL, thumb_v TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS photos_sort ON photos(missing, sort DESC, id);
+CREATE INDEX IF NOT EXISTS photos_move ON photos(size, mtime);
+CREATE TABLE IF NOT EXISTS suggestions(
+  photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE, kind INTEGER NOT NULL,
+  name TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY(photo_id, kind)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS suggestions_key ON suggestions(key);
+CREATE TABLE IF NOT EXISTS tags(id INTEGER PRIMARY KEY, name TEXT NOT NULL, key TEXT NOT NULL UNIQUE, used INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS photo_tags(
+  photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE, PRIMARY KEY(photo_id, tag_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS photo_tags_tag ON photo_tags(tag_id);
+CREATE TABLE IF NOT EXISTS dismissed(
+  photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE, key TEXT NOT NULL, PRIMARY KEY(photo_id, key)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+";
+#[test]
+fn database_from_1_0_0_learns_positions_once() {
+    let e = env();
+    let path = |n: &str| e.root.join(n).to_str().unwrap().to_string();
+    photo_at(&e.root.join("a.jpg"), 50, 14, 0);
+    photo(&e.root.join("plain.jpg"), 1);
+    let stat = |p: &str| { let m = fs::metadata(p).unwrap(); (m.len() as i64, m.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as i64) };
+    let data = e.data.join("old");
+    fs::create_dir_all(&data).unwrap();
+    {
+        let c = rusqlite::Connection::open(data.join("suplik.db")).unwrap();
+        c.execute_batch(&format!("PRAGMA journal_mode=WAL; {SCHEMA_1_0_0}")).unwrap();
+        let rules = Rules::new(suplik::rules::this_os(), "");
+        for (id, name, offline) in [(7, "a.jpg", 0), (12, "plain.jpg", 0), (31, "cloud.jpg", 1)] {
+            let (p, (size, mtime)) = (path(name), if offline == 1 { (999, 5) } else { stat(&path(name)) });
+            c.execute("INSERT INTO photos(id,path,key,name,search,size,mtime,offline,missing,taken,place,sort,thumb_v) VALUES(?1,?2,?3,?4,?4,?5,?6,?7,0,86400,'Brno',86400,'old')", rusqlite::params![id, p, rules.key(&p), name, size, mtime, offline]).unwrap();
+            c.execute("INSERT INTO suggestions VALUES(?,1,'Brno','brno')", [id]).unwrap();
+        }
+        c.execute_batch("INSERT INTO tags VALUES(3,'Babička','babicka',1); INSERT INTO photo_tags VALUES(7,3),(31,3); INSERT INTO dismissed VALUES(7,'foto'),(31,'brno')").unwrap();
+        c.execute("INSERT INTO settings VALUES('folders',?),('min_size','0')", [serde_json::to_string(&[e.root.to_str().unwrap()]).unwrap()]).unwrap();
+    }
+    drop(suplik::open(&data, "/nowhere").unwrap());
+    let lib = suplik::open(&data, "/nowhere").unwrap(); // the second start finds the columns already there
+    let known = |n: &str| lib.db().known().unwrap().into_values().find(|k| k.path == path(n)).unwrap();
+    assert!(on_map(&lib, &Filter::default()).is_empty());
+    assert_eq!(find(&lib, "babicka").len(), 2);
+    assert!(!known("a.jpg").gps && !known("cloud.jpg").gps);
+
+    let offered = |d: &serde_json::Value, key: &str| d[0]["suggestions"].as_array().unwrap().iter().any(|s| s["key"] == key);
+    // A cloud-only photo is not read: what we know about it stays, and its position stays open for later.
+    let cloud = suplik::db::Rec { path: path("cloud.jpg"), size: 999, mtime: 5, offline: true, meta: None };
+    assert_eq!(lib.db().apply(&[cloud]).unwrap(), [31]);
+    assert!(!known("cloud.jpg").gps);
+    let detail = serde_json::to_value(lib.ui().details(&[31]).unwrap()).unwrap();
+    assert_eq!((&detail[0]["place"], &detail[0]["taken"]), (&"Brno".into(), &86400.into()));
+    assert!(!offered(&detail, "brno"));
+
+    lib.scan().unwrap();
+    assert_eq!(on_map(&lib, &Filter::default()), [(7, 50.0, 14.0)]);
+    assert_eq!(find(&lib, "babicka"), [7]);
+    assert!(known("plain.jpg").gps); // no position inside, but there is no need to look again
+    let detail = serde_json::to_value(lib.ui().details(&[7]).unwrap()).unwrap();
+    assert_eq!(detail[0]["tags"][0]["name"], "Babička");
+    assert!(!offered(&detail, "foto"));
+
+    // Other coordinates under the same size and time: if the next start read the file again, it would notice.
+    let (p, time) = (e.root.join("a.jpg"), fs::metadata(e.root.join("a.jpg")).unwrap().modified().unwrap());
+    photo_at(&p, 40, 10, 0);
+    fs::File::options().write(true).open(&p).unwrap().set_modified(time).unwrap();
+    drop(lib);
+    let lib = suplik::open(&data, "/nowhere").unwrap();
+    lib.scan().unwrap();
+    assert_eq!(on_map(&lib, &Filter::default()), [(7, 50.0, 14.0)]);
+    // A really changed file is read.
+    photo_at(&p, 40, 10, 1);
+    fs::File::options().write(true).open(&p).unwrap().set_modified(time + Duration::from_secs(9)).unwrap();
+    lib.scan().unwrap();
+    assert_eq!(on_map(&lib, &Filter::default()), [(7, 40.0, 10.0)]);
+}
+#[cfg(unix)]
+#[test]
+fn unreadable_photo_keeps_what_we_know() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    let p = e.root.join("a.jpg");
+    photo_at(&p, 50, 14, 0);
+    e.lib.scan().unwrap();
+    let id = all(&e.lib)[0];
+    rusqlite::Connection::open(e.data.join("suplik.db")).unwrap().execute("UPDATE photos SET gps=0", []).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0)).unwrap();
+    if fs::File::open(&p).is_ok() { return } // root reads everything
+    e.lib.scan().unwrap();
+    assert_eq!(on_map(&e.lib, &Filter::default()), [(id, 50.0, 14.0)]);
+    assert!(!e.lib.db().known().unwrap().values().next().unwrap().gps); // to be tried again next time
+}

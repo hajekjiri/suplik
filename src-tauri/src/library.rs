@@ -212,12 +212,13 @@ impl Library {
             let Ok(m) = e.metadata() else { return };
             if (m.len() as i64) < min { return }
             let _ = out.send(match known.get(&self.rules.key(&p)) {
-                Some(k) if !k.missing && k.path == p && k.size == m.len() as i64 && k.mtime == mtime(&m) && k.offline == offline(&m) => Found::Same(k.id),
+                Some(k) if !k.missing && k.path == p && k.size == m.len() as i64 && k.mtime == mtime(&m) && k.offline == offline(&m) && (k.gps || k.offline) => Found::Same(k.id),
                 _ => Found::New(record(p, &m)),
             });
         }
     }
     /// Walks all roots. Unchanged photos are not read, only their size and time are compared.
+    /// The exception are photos known from 1.0.0: once, to learn their position.
     pub fn scan(&self) -> rusqlite::Result<()> {
         let roots = self.wanted_roots();
         *self.roots.lock().unwrap() = roots.clone();
@@ -278,6 +279,6 @@ fn offline(_: &Metadata) -> bool { false }
 
 fn record(path: String, m: &Metadata) -> Rec {
     let offline = offline(m);
-    let meta = (!offline).then(|| meta::read(Path::new(&path)));
+    let meta = (!offline).then(|| meta::read(Path::new(&path))).flatten();
     Rec { size: m.len() as i64, mtime: mtime(m), offline, meta, path }
 }
