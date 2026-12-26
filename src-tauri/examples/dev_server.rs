@@ -78,5 +78,5 @@ fn main() {
 }
 
 /// Stands in for the H.264 encoder of Windows.
-#[path = "../tests/ffmpeg/mod.rs"]
+#[path = "ffmpeg/mod.rs"]
 mod ffmpeg;

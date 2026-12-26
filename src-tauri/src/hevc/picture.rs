@@ -15,7 +15,9 @@ impl Converter {
     pub fn convert(&self, f: &Frame) -> Option<Picture> {
         if f.chroma_format_idc != 1 || f.bit_depth != self.depth { return None }
         let (w, h) = (f.width as usize, f.height as usize);
-        let by = (1..=4).find(|n| w / n * (h / n) <= LARGEST)?;
+        // The encoder of Windows takes at most 4096×2304, which matters for tall videos.
+        let tall = if self.turns % 2 == 1 { w } else { h };
+        let by = (1..=4).find(|n| w / n * (h / n) <= LARGEST && tall / n <= 2304)?;
         let (tw, th) = ((w / by) & !1, (h / by) & !1);
         if tw < 32 || th < 32 { return None }
         let y = shrink(&f.y, w, tw, th, by)?;

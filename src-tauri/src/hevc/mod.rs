@@ -35,9 +35,11 @@ pub trait Encoder {
 pub struct Shape { pub w: u32, pub h: u32, pub fps: f64 }
 pub type MakeEncoder = fn(Shape) -> Result<Box<dyn Encoder>, String>;
 /// Only Windows has an encoder here; elsewhere the system either plays HEVC itself or the button remains.
+/// If it is missing (Windows N), it turns out with the first picture and the button remains as well.
 pub fn system_encoder() -> Option<MakeEncoder> {
     #[cfg(windows)]
-    if windows::available() { return Some(windows::encoder) }
+    return Some(windows::encoder);
+    #[cfg(not(windows))]
     None
 }
 
@@ -125,8 +127,6 @@ fn start(path: PathBuf, movie: Movie, from: f64, make: MakeEncoder, chunks: Sync
         if let Err(e) = done { offer(&pictures, Err(e), &s); }
     });
     std::thread::spawn(move || {
-        #[cfg(windows)]
-        crate::thumbs::system::init_thread();
         let last = match pack(&path, &movie, from, fps, make, &rx, &chunks, &state) { Ok(true) => Ok(vec![]), Ok(false) => return, Err(e) => { eprintln!("HEVC: {e}"); Err(e) } };
         offer(&chunks, last, &state);
     });
@@ -257,6 +257,7 @@ fn pack(path: &Path, movie: &Movie, from: f64, fps: f64, make: MakeEncoder, pict
         // The length of the last picture is known only from the next one, so it waits.
         let full = ready.len() > 1 && ready[ready.len() - 1].time - ready[0].time >= i64::from(CLOCK) * if number == 0 { 25 } else { 50 } / 100;
         if !full && !end { continue }
+        if start.is_none() { return Err("the encoder gave nothing".into()) }
         let rest = if end { vec![] } else { vec![ready.pop().unwrap()] };
         let until = rest.first().map_or(i64::MAX, |p| p.time);
         let (mut heard, mut loud) = (vec![], 0);
@@ -278,6 +279,29 @@ fn pack(path: &Path, movie: &Movie, from: f64, fps: f64, make: MakeEncoder, pict
         let done = (until - start.unwrap_or(until)) as f64 / f64::from(CLOCK);
         if fps > 40.0 && done > 1.0 && (began.elapsed() - waited).as_secs_f64() > done * 0.8 { state.thin.store(true, Relaxed) }
     }
+}
+
+// ---------- check ----------
+/// Converts the whole video and describes in words how it went: “--check-video” for a computer where something does not play.
+pub fn check(path: &Path, make: Option<MakeEncoder>) -> String {
+    let mut out = vec![format!("Šuplík {}, jader procesoru: {}", env!("CARGO_PKG_VERSION"), std::thread::available_parallelism().map_or(0, |n| n.get())), format!("Video: {}", path.display())];
+    let (sessions, began) = (Sessions::new(make), Instant::now());
+    let mut first = None;
+    let done = sessions.open(path, 0.0).and_then(|v| loop {
+        let piece = sessions.next(v["session"].as_u64().unwrap_or(0))?;
+        if piece.is_empty() { break Ok(v["seconds"].as_f64().unwrap_or(0.0)) }
+        first.get_or_insert_with(|| began.elapsed());
+    });
+    match done {
+        Ok(seconds) => {
+            let took = began.elapsed().as_secs_f64().max(0.001);
+            out.push("Převod: v pořádku, softwarový kodér H.264 z Windows (Media Foundation)".into());
+            out.push(format!("Rychlost: {:.1}x oproti přehrávání ({seconds:.1} s videa za {took:.1} s), první obraz za {:.0} ms", seconds / took, first.unwrap_or_default().as_secs_f64() * 1000.0));
+        }
+        Err(e) => out.push(format!("Převod: nepovedl se ({e})")),
+    }
+    out.push(match std::panic::catch_unwind(|| still(path)).ok().flatten() { Some(i) => format!("Náhled: v pořádku, {}x{}", i.width(), i.height()), None => "Náhled: nepovedl se".into() });
+    out.join("\r\n") + "\r\n"
 }
 
 // ---------- still ----------

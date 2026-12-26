@@ -73,6 +73,13 @@ fn main() {
         if let Err(e) = &done { eprintln!("{e}") }
         std::process::exit(done.is_err().into());
     }
+    // “--check-video FILE [OUTPUT.txt]” writes how the conversion of an HEVC video goes on this computer, and ends.
+    let mut args = std::env::args_os().skip_while(|a| a != "--check-video").skip(1);
+    if let Some(video) = args.next() {
+        let to = args.next().unwrap_or("Suplik-video.txt".into());
+        let done = std::fs::write(to, hevc::check(video.as_ref(), hevc::system_encoder()));
+        std::process::exit(done.is_err().into());
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") { let _ = w.unminimize(); let _ = w.set_focus(); }

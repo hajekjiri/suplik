@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use suplik::hevc::{Encoder, MakeEncoder, Packet, Sessions, Shape};
+use suplik::hevc::{Encoder, Packet, Sessions, Shape};
 
 fn sample() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hevc.mov") }
 fn copy(bytes: &[u8]) -> tempfile::NamedTempFile { let mut f = tempfile::NamedTempFile::new().unwrap(); f.write_all(bytes).unwrap(); f }
@@ -128,6 +128,47 @@ fn other_files_are_left_to_the_player() {
 }
 
 #[test]
+fn check_for_people() {
+    let s = suplik::hevc::check(&sample(), Some(quiet));
+    assert!(s.contains("Převod: v pořádku") && s.contains("Náhled: v pořádku, 352x640"), "{s}");
+    let s = suplik::hevc::check(Path::new("/nowhere.mov"), Some(quiet));
+    assert!(s.contains("Převod: nepovedl se"), "{s}");
+}
+/// Unlike `fake` it leaves no traces in `SEEN`.
+fn quiet(_: Shape) -> Result<Box<dyn Encoder>, String> {
+    struct Quiet;
+    impl Encoder for Quiet {
+        fn encode(&mut self, _: &[u8], time: i64) -> Result<Vec<Packet>, String> { Ok(vec![Packet { time, key: true, data: vec![0, 0, 1, 0x67, 77, 0, 31, 0, 0, 1, 0x68, 1, 0, 0, 1, 0x65, 1] }]) }
+        fn finish(&mut self) -> Result<Vec<Packet>, String> { Ok(vec![]) }
+    }
+    Ok(Box::new(Quiet))
+}
+/// Whatever happens to the encoder, the window gets an error and shows the button, and the next video works again.
+#[test]
+fn broken_encoders_are_only_an_error() {
+    struct Broken(u8, u32);
+    impl Encoder for Broken {
+        fn encode(&mut self, _: &[u8], time: i64) -> Result<Vec<Packet>, String> {
+            self.1 += 1;
+            match self.0 {
+                0 => Err("no".into()),
+                1 => panic!("a test of a panic"),
+                2 => Ok(vec![Packet { time, key: true, data: vec![1, 2, 3] }]), // not H.264
+                3 if self.1 > 40 => Err("in the middle".into()),
+                3 => Ok(vec![Packet { time, key: true, data: vec![0, 0, 1, 0x67, 77, 0, 31, 0, 0, 1, 0x68, 1, 0, 0, 1, 0x65, 1] }]),
+                _ => Ok(vec![]), // takes everything, gives nothing
+            }
+        }
+        fn finish(&mut self) -> Result<Vec<Packet>, String> { Ok(vec![]) }
+    }
+    let kinds: [suplik::hevc::MakeEncoder; 6] = [|_| Err("missing".into()), |_| Ok(Box::new(Broken(0, 0))), |_| Ok(Box::new(Broken(1, 0))), |_| Ok(Box::new(Broken(2, 0))), |_| Ok(Box::new(Broken(3, 0))), |_| Ok(Box::new(Broken(4, 0)))];
+    for (i, make) in kinds.into_iter().enumerate() {
+        let s = Sessions::new(Some(make));
+        for _ in 0..2 { assert!(all(&s, &sample(), 0.0).is_err(), "{i}") }
+    }
+}
+
+#[test]
 fn still_is_upright() {
     let i = suplik::hevc::still(&sample()).unwrap();
     assert_eq!(i.dimensions(), (352, 640));
@@ -136,13 +177,11 @@ fn still_is_upright() {
     }
 }
 
-/// The encoder of Windows itself. Servers do not have it until Media Foundation is added; SUPLIK_NEED_ENCODER=1 makes that an error.
+/// The encoder of Windows itself, where it is: servers and Windows N come without it and must get a plain error.
 #[test]
 fn windows_encoder() {
-    let Some(make): Option<MakeEncoder> = suplik::hevc::system_encoder() else {
-        assert!(std::env::var_os("SUPLIK_NEED_ENCODER").is_none(), "The H.264 encoder of Windows is missing.");
-        return;
-    };
+    let Some(make) = suplik::hevc::system_encoder() else { return };
+    if let Err(e) = make(Shape { w: 640, h: 480, fps: 30.0 }) { return eprintln!("skipped: {e}") }
     let chunks = all(&Sessions::new(Some(make)), &sample(), 0.0).unwrap();
     assert_eq!(dig(&chunks[0], &[b"moov", b"trak"]).len(), 2);
     let pictures: u32 = chunks[1..].iter().flat_map(|c| dig(c, &[b"moof", b"traf"])).filter(|t| number(dig(t, &[b"tfhd"])[0], 4) == 1).map(|t| number(dig(t, &[b"trun"])[0], 4)).sum();

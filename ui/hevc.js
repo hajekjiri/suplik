@@ -21,7 +21,8 @@ export function reach(ranges, t, end) {
 }
 
 /** Plays video `id` in `v` from second `from`. `wanted()` says if it should run, `fail(slow)` is called when it cannot. */
-export function convert(v, id, from, wanted, fail) {
+export function convert(v, id, from, wanted, fail, cloud) {
+  const patience = cloud ? 120000 : 15000 // reading from the cloud waits for the download
   let over = false, run = 0, session = 0, source, buffer, url, seconds = 0, later, stalls = 0, target = null
   const ranges = () => Array.from({ length: buffer?.buffered.length ?? 0 }, (_, i) => [buffer.buffered.start(i), buffer.buffered.end(i)])
   const aheadOf = t => { const r = ranges().find(([a, b]) => t >= a - .1 && t <= b); return r ? r[1] - t : 0 }
@@ -37,13 +38,19 @@ export function convert(v, id, from, wanted, fail) {
     if (url) URL.revokeObjectURL(url)
   }
 
+  /** Nothing may leave the wheel spinning for ever, not even a call that never returns. */
+  async function guarded(job, live, stuck) {
+    const began = performance.now()
+    const guard = setInterval(() => { if (live() && performance.now() - began > patience && stuck()) give(false) }, 500)
+    try { return await job } finally { clearInterval(guard) }
+  }
   /** One run converts from one place on; a jump elsewhere starts another. */
   async function start(at) {
     target = at
     const me = ++run, live = () => me === run && !over
     try {
       close()
-      const r = await call('hevc_open', { id, from: at })
+      const r = await guarded(call('hevc_open', { id, from: at }), live, () => true)
       if (!live()) return void call('hevc_close', { session: r.session }).catch(() => {})
       session = r.session
       if (!source) {
@@ -73,11 +80,10 @@ export function convert(v, id, from, wanted, fail) {
       if (!live()) return
       const began = performance.now()
       let piece
-      const alarm = setTimeout(() => { if (live() && !going) give(true) }, 15000)
-      try { piece = await hevcNext(session) } catch (e) {
+      try { piece = await guarded(hevcNext(session), live, () => !going || aheadOf(v.currentTime) < .2) } catch (e) {
         if (e !== 'gone' || !live()) throw e
         return start(Math.max(at, reached - .05)) // the core gave the memory back during a pause
-      } finally { clearTimeout(alarm) }
+      }
       if (!live()) return
       took += (performance.now() - began) / 1000
       const end = !piece.byteLength

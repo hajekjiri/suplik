@@ -80,7 +80,7 @@ export function player(stage, id, { ms = 0, auto = false, live = false, cloud = 
       clearTimeout(slow)
       const from = v.currentTime || 0
       v.pause(); v.removeAttribute('src'); v.load() // it could play the sound alone
-      own = convert(v, id, from, () => want, fail)
+      own = convert(v, id, from, () => want, fail, cloud)
       return busy()
     }
     stop()
@@ -97,6 +97,8 @@ export function player(stage, id, { ms = 0, auto = false, live = false, cloud = 
   // No still from the system: at least the first picture of the video itself.
   v.onloadeddata = () => { if (![...stage.querySelectorAll(':scope > img')].some(i => i.naturalWidth)) box.classList.add('started') }
   v.onplay = v.onpause = v.onvolumechange = v.ontimeupdate = v.ondurationchange = v.onseeked = () => { draw(); busy() }
+  // Edge may play just the sound of a video it has no decoder for.
+  v.addEventListener('timeupdate', () => { if (!own && !over && v.currentTime > 1.5 && !document.hidden && navigator.userAgent.includes('Windows') && v.getVideoPlaybackQuality().totalVideoFrames === 0) fail() })
   v.onwaiting = v.oncanplay = busy
   v.onplaying = () => { box.classList.add('started'); busy() }
   v.onended = () => { want = false; if (live) { stop(); onend?.() } else { box.classList.remove('idle'); draw() } }

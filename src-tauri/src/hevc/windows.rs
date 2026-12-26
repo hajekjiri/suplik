@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::sync::OnceLock;
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{HRESULT, Interface, PCSTR, Result as Win, s, w};
@@ -31,7 +31,7 @@ unsafe fn made<T: Interface>(f: impl FnOnce(*mut *mut c_void) -> HRESULT) -> Win
     Ok(unsafe { T::from_raw(p) })
 }
 impl Api {
-    unsafe fn new_type(&self, subtype: &windows::core::GUID, s: Shape) -> Win<IMFMediaType> {
+    unsafe fn new_type(&self, subtype: &windows::core::GUID, s: Shape, colours: bool) -> Win<IMFMediaType> {
         unsafe {
             let t: IMFMediaType = made(|p| (self.media_type)(p))?;
             t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
@@ -40,6 +40,7 @@ impl Api {
             t.SetUINT64(&MF_MT_FRAME_RATE, (((s.fps * 1000.0).round() as u64) << 32) | 1000)?;
             t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, 1 << 32 | 1)?;
             t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+            if !colours { return Ok(t) }
             t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
             t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
             t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
@@ -56,33 +57,39 @@ impl Api {
     }
 }
 
-pub fn available() -> bool { api().is_some() }
+/// COM for as long as the encoder lives; every successful start needs its end on the same thread.
+struct Com;
+impl Com { fn start() -> Win<Self> { unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().map(|()| Self) } }
+impl Drop for Com { fn drop(&mut self) { unsafe { CoUninitialize() } } }
+
 pub fn encoder(s: Shape) -> Result<Box<dyn Encoder>, String> {
     let api = api().ok_or("Media Foundation is missing")?;
-    unsafe { Mft::new(api, s) }.map(|m| Box::new(m) as Box<dyn Encoder>).map_err(|e| format!("H.264 encoder: {e}"))
+    // The second try asks for less: colours are also in the header we write, and Main does nearly as well as High.
+    unsafe { Mft::new(api, s, true).or_else(|_| Mft::new(api, s, false)) }.map(|m| Box::new(m) as Box<dyn Encoder>).map_err(|e| format!("H.264 encoder: {e}"))
 }
 
-struct Mft { api: &'static Api, mft: IMFTransform, own_samples: bool, room: u32, length: i64 }
+struct Mft { api: &'static Api, mft: IMFTransform, own_samples: bool, room: u32, length: i64, _com: Com } // in this order: COM ends last
 impl Mft {
-    unsafe fn new(api: &'static Api, s: Shape) -> Win<Self> {
+    unsafe fn new(api: &'static Api, s: Shape, best: bool) -> Win<Self> {
         unsafe {
+            let com = Com::start()?;
             let mft: IMFTransform = CoCreateInstance(&CMSH264EncoderMFT, None, CLSCTX_INPROC_SERVER)?;
             // Settings are wishes: an encoder that does not know one still works.
             if let Ok(c) = mft.cast::<ICodecAPI>() {
                 for (key, value) in [(CODECAPI_AVEncCommonQualityVsSpeed, 20u32), (CODECAPI_AVEncMPVDefaultBPictureCount, 0), (CODECAPI_AVEncMPVGOPSize, (s.fps * 1.5).ceil() as u32)] { let _ = c.SetValue(&key, &VARIANT::from(value)); }
             }
-            let out = api.new_type(&MFVideoFormat_H264, s)?;
+            let out = api.new_type(&MFVideoFormat_H264, s, best)?;
             // Generous, it goes only to memory: about 13 Mb/s for Full HD.
             out.SetUINT32(&MF_MT_AVG_BITRATE, (f64::from(s.w * s.h) * s.fps.min(60.0) * 0.2).clamp(2e6, 30e6) as u32)?;
-            out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+            out.SetUINT32(&MF_MT_MPEG2_PROFILE, (if best { eAVEncH264VProfile_High } else { eAVEncH264VProfile_Main }).0 as u32)?;
             mft.SetOutputType(0, &out, 0)?;
-            let input = api.new_type(&MFVideoFormat_NV12, s)?;
+            let input = api.new_type(&MFVideoFormat_NV12, s, best)?;
             input.SetUINT32(&MF_MT_DEFAULT_STRIDE, s.w)?;
             mft.SetInputType(0, &input, 0)?;
             let info = mft.GetOutputStreamInfo(0)?;
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
-            Ok(Self { api, mft, own_samples: info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 != 0, room: info.cbSize.max(s.w * s.h * 3 / 2), length: (1e7 / s.fps) as i64 })
+            Ok(Self { api, mft, own_samples: info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 != 0, room: info.cbSize.max(s.w * s.h * 3 / 2), length: (1e7 / s.fps) as i64, _com: com })
         }
     }
     unsafe fn put(&mut self, nv12: &[u8], time: i64) -> Win<Vec<Packet>> {
@@ -108,7 +115,7 @@ impl Mft {
     /// Everything that is ready.
     unsafe fn take(&mut self) -> Win<Vec<Packet>> {
         unsafe {
-            let mut out = vec![];
+            let (mut out, mut changes) = (vec![], 0);
             loop {
                 let sample = if self.own_samples { None } else { Some(self.api.new_sample(self.room)?.0) };
                 let mut data = [MFT_OUTPUT_DATA_BUFFER { pSample: ManuallyDrop::new(sample), ..Default::default() }];
@@ -119,7 +126,7 @@ impl Mft {
                 let sample = ManuallyDrop::into_inner(pSample);
                 match done {
                     Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(out),
-                    Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => { let t = self.mft.GetOutputAvailableType(0, 0)?; self.mft.SetOutputType(0, &t, 0)?; continue }
+                    Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE && changes < 4 => { changes += 1; let t = self.mft.GetOutputAvailableType(0, 0)?; self.mft.SetOutputType(0, &t, 0)?; continue }
                     done => done?,
                 }
                 let Some(sample) = sample else { continue };
