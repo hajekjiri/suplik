@@ -1,5 +1,6 @@
 // Duplicate photos: a page of its own where copies are looked through and cleaned up, and a note next to a large photo.
-import { $, call, closeDialog, foto, h, icon, num, openDialog, photosN, plural, toast } from './lib.js'
+import { $, call, closeDialog, foto, h, icon, num, openDialog, plural, toast } from './lib.js'
+import { mediaN, someOf } from './video.js'
 
 const PAGE = 30
 const copiesN = n => plural(n, 'kopie', 'kopie', 'kopií')
@@ -26,10 +27,11 @@ export async function showDuplicates(visible, counts, changed) {
 }
 export function focusDuplicate(key) { focus = key }
 
+const kinds = list => { const v = list.filter(g => g.video).length; return [list.length - v, v] }
 function plan(list) {
   const out = list.map(g => { const d = drops(g); return { g, keep: g.copies.filter(c => !d.has(c.id)).map(c => c.id), drop: g.copies.filter(c => d.has(c.id)).map(c => c.id) } }).filter(p => p.drop.length)
   const cloud = out.flatMap(p => p.g.copies.filter(c => c.cloud && p.drop.includes(c.id)).map(c => c.cloud))
-  return { cloud, groups: out.map(({ keep, drop }) => ({ keep, drop })), photos: out.length, n: out.reduce((s, p) => s + p.drop.length, 0), size: out.reduce((s, p) => s + p.drop.length * p.g.size, 0), first: out.slice(0, 5).map(p => p.g), tagged: out.some(p => p.g.copies.some(c => p.drop.includes(c.id) && c.tags.length)) }
+  return { cloud, groups: out.map(({ keep, drop }) => ({ keep, drop })), photos: out.length, n: out.reduce((s, p) => s + p.drop.length, 0), size: out.reduce((s, p) => s + p.drop.length * p.g.size, 0), first: out.slice(0, 5).map(p => p.g), live: out.some(p => p.g.copies.some(c => p.drop.includes(c.id) && c.live)), tagged: out.some(p => p.g.copies.some(c => p.drop.includes(c.id) && c.tags.length)) }
 }
 /** What the big button cleans: everything suggested plus whatever the person marked elsewhere. */
 const wanted = () => groups.filter(g => g.kind !== 'left' || choice.has(g.key))
@@ -55,10 +57,10 @@ export function drawDuplicates(busy) {
     open.has(kind) ? [...extra, ...some(list)] : [])] : []
   const kids = []
   if (first) kids.push(card(first), groups.length > 1 ? h('h3.rest', 'Další duplicitní fotky') : null)
-  if (clean.length || first?.kind === 'clean') { if (!first) kids.push(h('p.lead', 'Tyhle fotky máte v počítači víckrát a jsou úplně stejné. U každé jsem vybral, která kopie zůstane. Můžete to změnit, nebo rovnou pročistit všechno.')); kids.push(...some(clean)) }
-  else if (!first) kids.push(h('div.done', h('img', { src: 'logo.svg', alt: '' }), h('h3', busy ? 'Hledám duplicitní fotky…' : 'Máte uklizeno'), h('p', busy ? 'Porovnávám fotky mezi sebou. Můžete zatím dělat cokoli jiného.' : 'Žádná fotka tu není zbytečně dvakrát. Kdyby se nějaká objevila, dám vědět vlevo.')))
-  kids.push(...folded('backup', backup, `${photosN(backup.length)} i na jiném disku nebo v cloudu`, 'To bývá záloha, proto je nechávám být.'),
-    ...folded('left', left, `${plural(left.length, 'fotku', 'fotky', 'fotek')} necháváte víckrát`, 'Rozhodli jste se nechat si všechny kopie.', h('button.second', { onclick: guard(async () => { await call('leave_copies', { ids: [], n: 0 }); await onChange() }) }, 'Znovu nabízet všechny')))
+  if (clean.length || first?.kind === 'clean') { if (!first) kids.push(h('p.lead', (clean.some(g => g.video) ? 'Tyhle fotky a videa máte v počítači víckrát a jsou úplně stejné. ' : 'Tyhle fotky máte v počítači víckrát a jsou úplně stejné. ') + 'Pokaždé jsem vybral, která kopie zůstane. Můžete to změnit, nebo rovnou pročistit všechno.')); kids.push(...some(clean)) }
+  else if (!first) kids.push(h('div.done', h('img', { src: 'logo.svg', alt: '' }), h('h3', busy ? 'Hledám duplicitní fotky…' : 'Máte uklizeno'), h('p', busy ? 'Porovnávám soubory mezi sebou. Můžete zatím dělat cokoli jiného.' : 'Nic tu není zbytečně dvakrát. Kdyby se něco objevilo, dám vědět vlevo.')))
+  kids.push(...folded('backup', backup, `${mediaN(...kinds(backup))} i na jiném disku nebo v cloudu`, 'To bývá záloha, proto je nechávám být.'),
+    ...folded('left', left, `${someOf(...kinds(left))} necháváte víckrát`, 'Rozhodli jste se nechat si všechny kopie.', h('button.second', { onclick: guard(async () => { await call('leave_copies', { ids: [], n: 0 }); await onChange() }) }, 'Znovu nabízet všechny')))
   if (room < 0 || room === 0 && [clean, open.has('backup') ? backup : [], open.has('left') ? left : []].reduce((s, l) => s + l.length, 0) > shown) {
     const end = h('div.sentinel')
     new IntersectionObserver((e, o) => { if (e.some(x => x.isIntersecting)) { o.disconnect(); if (end.isConnected) { shown += PAGE; drawDuplicates(busy) } } }, { root: $('duplicates'), rootMargin: '800px' }).observe(end)
@@ -86,9 +88,9 @@ function makeCard(g) {
   const pick = (c, away) => h('button' + (away ? '.go' : '.stay') + (d.has(c.id) === away ? '.on' : ''), { 'data-act': `${c.id}-${away}`, 'aria-pressed': String(d.has(c.id) === away), onclick: () => { if (drops(g).has(c.id) !== away) set(c, away) } }, icon(away ? 'trash' : 'check'), away ? 'Do Koše' : 'Nechat')
   const best = g.copies.find(c => !d.has(c.id)) ?? g.copies[0]
   const img = h('img', { alt: best.name, loading: 'lazy', src: foto('thumb', best.id, best.v) })
-  img.onerror = () => img.replaceWith(h('div.noimg', icon('photos')))
+  img.onerror = () => img.replaceWith(h('div.noimg', icon(g.video ? 'film' : 'photos')))
   return h('article.dup' + (g.key === focus ? '.focus' : ''), { 'aria-label': best.name },
-    h('div.shot', img, h('b', `${num(n)}×`)),
+    h('div.shot', img, g.video && h('div.len', icon('play'), 'video'), h('b', `${num(n)}×`)),
     h('div.copies', g.copies.map(c => h('div.copy' + (d.has(c.id) ? '.drop' : ''),
       h('div.where', { title: c.path }, h('b', c.place), h('small', c.name), c.away && h('small.away', icon(c.cloud ? 'cloud' : 'shield'), c.cloud ? 'V cloudu, nejspíš záloha' : 'Jiný disk, nejspíš záloha'),
         c.tags.length > 0 && h('div.tags', c.tags.slice(0, 3).map(t => h('span.mini', t)), c.tags.length > 3 && h('span.mini', `+${c.tags.length - 3}`))),
@@ -118,9 +120,10 @@ async function vanish(keys) {
 function ask(p) {
   const one = p.n === 1
   openDialog(h('h2', `Dát do Koše ${one ? 'jednu kopii' : copiesN(p.n)}?`),
-    h('div.preview', p.first.map(g => h('img', { alt: '', src: foto('thumb', g.copies[0].id, g.copies[0].v) })), p.photos > 5 && h('b', `+${num(p.photos - 5)}`)),
-    h('p', 'O žádnou fotku nepřijdete, zmizí jen to, co je navíc.', p.tagged && ' Štítky ze smazaných kopií převezme ta, která zůstane.'),
+    h('div.preview', p.first.map(g => { const img = h('img', { alt: '', src: foto('thumb', g.copies[0].id, g.copies[0].v) }); img.onerror = () => img.replaceWith(h('div.noimg', icon(g.video ? 'film' : 'photos'))); return img }), p.photos > 5 && h('b', `+${num(p.photos - 5)}`)),
+    h('p', 'O nic nepřijdete, zmizí jen to, co je navíc.', p.tagged && ' Štítky ze smazaných kopií převezme ta, která zůstane.'),
     p.cloud.length > 0 && h('p.warn', icon('cloud'), h('span', h('b', p.cloud.length === p.n ? (one ? 'Kopie je v cloudu' : 'Kopie jsou v cloudu') : `V cloudu: ${copiesN(p.cloud.length)}`), ` (${[...new Set(p.cloud)].join(', ')}). Zmizí i odtamtud a z vašich ostatních zařízení.`)),
+    p.live && h('p.note', icon('live'), h('span', 'U živých fotek půjde do Koše i kopie krátkého videa, které k nim patří.')),
     h('p', `${one ? 'Kopie zabírá' : 'Kopie zabírají'} ${bytes(p.size)}. Místo se uvolní, až vysypete Koš. Do té doby ${one ? 'ji' : 'je'} z něj můžete vrátit.`),
     h('div.foot', h('button.second', { onclick: closeDialog, autofocus: true }, 'Zpět'), h('button.primary', { onclick: guard(() => clean(p.groups)) }, icon('broom'), one ? 'Dát do Koše' : 'Pročistit')))
 }
@@ -146,17 +149,17 @@ async function clean(plans, forever = false) {
   report(result, plans, forever)
 }
 const WHY = {
-  alone: 'Kopie, která měla zůstat, na svém místě není.', changed: 'Fotky už nejsou stejné, některá se mezitím změnila.', same: 'Je to jeden soubor, ke kterému jen vedou dvě cesty.',
+  alone: 'Kopie, která měla zůstat, na svém místě není.', changed: 'Soubory už nejsou stejné, některý se mezitím změnil.', same: 'Je to jeden soubor, ke kterému jen vedou dvě cesty.',
   cloud: 'Kopie je jen v cloudu.', unreadable: 'Kopii se nepodařilo přečíst.', stopped: 'Čištění jste zastavili.'
 }
 function report(r, plans, forever) {
   const n = r.removed.length, ok = h('div.foot', h('button.primary', { onclick: closeDialog }, 'Rozumím'))
   const done = n ? `${copiesN(n)} ${forever ? (n > 1 && n < 5 ? 'jsou smazané' : 'je smazáno') : 'v Koši'}, ${bytes(r.bytes)}.` : ''
-  if (r.lost.length) return void openDialog(h('h2', 'Pozor, zkontrolujte Koš'), h('p', 'Spolu s kopií zmizela i fotka, která měla zůstat. Nejspíš jde o jeden disk připojený dvakrát. Dál už jsem nic nemazal. Podívejte se prosím do Koše a vraťte z něj:'), h('ul', r.lost.map(p => h('li', p))), ok)
+  if (r.lost.length) return void openDialog(h('h2', 'Pozor, zkontrolujte Koš'), h('p', 'Spolu s kopií zmizela i ta, která měla zůstat. Nejspíš jde o jeden disk připojený dvakrát. Dál už jsem nic nemazal. Podívejte se prosím do Koše a vraťte z něj:'), h('ul', r.lost.map(p => h('li', p))), ok)
   if (r.left.length) {
     const left = new Set(r.left), again = plans.map(p => ({ keep: p.keep, drop: p.drop.filter(id => left.has(id)) })).filter(p => p.drop.length), m = left.size
     if (forever) return void openDialog(h('h2', 'Smazat se nepovedlo'), h('p', `Na disku zůstává ${copiesN(m)}. Možná je používá jiný program, nebo je disk jen pro čtení.`), ok)
-    return void openDialog(h('h2', 'Do Koše to nejde'), done && h('p', done), h('p', `Zbývá ${copiesN(m)}, nejspíš na disku, který Koš nemá, třeba na flešce. Smazat jde jen natrvalo a vrátit to nepůjde. Jedna kopie od každé fotky zůstane i tak.`),
+    return void openDialog(h('h2', 'Do Koše to nejde'), done && h('p', done), h('p', `Zbývá ${copiesN(m)}, nejspíš na disku, který Koš nemá, třeba na flešce. Smazat jde jen natrvalo a vrátit to nepůjde. Jedna kopie zůstane pokaždé i tak.`),
       h('div.foot', h('button.second', { onclick: closeDialog, autofocus: true }, 'Nechat'), h('button.primary.red', { onclick: guard(() => clean(again, true)) }, 'Smazat natrvalo')))
   }
   const why = Object.entries(Object.groupBy?.(r.skipped, s => s[1]) ?? r.skipped.reduce((o, s) => ((o[s[1]] ??= []).push(s), o), {}))
@@ -170,7 +173,7 @@ export async function copiesNote(id, go) {
   const g = await call('copies_of', { id })
   if (!g) return null
   const others = g.copies.filter(c => c.id !== id), n = others.length
-  return h('div.twin', h('b', icon('copies'), n === 1 ? 'Tuhle fotku máte ještě jednou' : `Tuhle fotku máte ještě ${num(n)}×`),
+  return h('div.twin', h('b', icon('copies'), `${g.video ? 'Tohle video' : 'Tuhle fotku'} máte ještě ${n === 1 ? 'jednou' : `${num(n)}×`}`),
     others.slice(0, 3).map(c => h('span', { title: c.path }, c.place)), others.length > 3 && h('span', `a jinde (${num(others.length - 3)})`),
     h('button.second', { onclick: () => go(g.key) }, 'Ukázat duplicitní fotky'))
 }

@@ -30,6 +30,7 @@ pub fn call(lib: &Library, cmd: &str, args: Value) -> Result<Value, String> {
         "towns" => Ok(json!(places::towns(a.area, a.n.clamp(0, 500) as usize))),
         "details" => read!(lib.ui().details(&a.ids[..a.ids.len().min(500)])),
         "summary" => read!(lib.ui().summary(&a.ids)),
+        "live" => read!(lib.ui().live(&a.ids)),
         "add_tag" => write!(lib.db().add_tag(&a.ids, &a.name)),
         "remove_tag" => write!(lib.db().remove_tag(&a.ids, a.id)),
         "accept" => write!(lib.db().accept(&a.ids, &a.key)),

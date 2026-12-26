@@ -1,3 +1,4 @@
+-- Tables exactly as version 1.0.0 creates them. Do not change, tests open old databases with it.
 CREATE TABLE IF NOT EXISTS photos(
   id INTEGER PRIMARY KEY, path TEXT NOT NULL, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, search TEXT NOT NULL,
   size INTEGER NOT NULL, mtime INTEGER NOT NULL, offline INTEGER NOT NULL, missing INTEGER NOT NULL DEFAULT 0,

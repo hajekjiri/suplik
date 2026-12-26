@@ -1,6 +1,6 @@
-//! Byte-identical photos: finding them in the background, suggesting what to keep, and cleaning up safely.
+//! Byte-identical photos and videos: finding them in the background, suggesting what to keep, and cleaning up safely.
 //! The golden rule: a copy goes only after another copy was read and found equal right before.
-use crate::db::{Db, turned_version};
+use crate::db::{Db, LIVE as MOVING, turned_version};
 use crate::library::{Library, mtime, offline};
 use crate::rules::{Os, Rules, fold};
 use rusqlite::{OptionalExtension, Result, params};
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{Read, Result as Io};
+use std::io::{Read, Result as Io, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS kept_copies(photo_id INTEGER PRIMARY KEY REFERENCES p
 const LIVE: &str = "hashes h JOIN photos p ON p.id=h.photo_id AND p.size=h.size AND p.mtime=h.mtime AND p.missing=0 AND p.offline=0";
 /// Enough to tell apart photos that only happen to be equally large, such as RAW files from one camera.
 const HEAD: u64 = 16 << 10;
+/// Of larger files (mostly videos) only samples are read in the background. Whole gigabytes are compared only right before a deletion.
+const LARGE: i64 = 64 << 20;
+const SAMPLES: u64 = 32;
 /// Files checked and deleted together. Small, so that little time passes between the check and the deletion.
 const BATCH: usize = 25;
 
@@ -129,10 +132,24 @@ fn hash(p: &Path, size: i64, mtime: i64, limit: u64) -> Option<Vec<u8>> {
     loop { match f.read(&mut buf).ok()? { 0 => break, n => sum.update(&buf[..n]) } }
     (look(p) == Some(before)).then(|| sum.finalize().to_vec())
 }
-fn same_content(a: &Path, b: &Path) -> Io<bool> {
+/// Samples spread evenly over a large file, the very end included.
+fn sampled(p: &Path, size: i64, mtime: i64) -> Option<Vec<u8>> {
+    let before = look(p).filter(|l| !l.offline && l.size == size && l.mtime == mtime)?;
+    let (mut f, mut sum, mut buf) = (File::open(p).ok()?, Sha256::new_with_prefix(b"samples"), vec![0; 256 << 10]);
+    let last = (size as u64).checked_sub(buf.len() as u64)?;
+    for i in 0..=SAMPLES {
+        f.seek(SeekFrom::Start(last / SAMPLES * i + if i == SAMPLES { last % SAMPLES } else { 0 })).ok()?;
+        f.read_exact(&mut buf).ok()?;
+        sum.update(&buf);
+    }
+    (look(p) == Some(before)).then(|| sum.finalize().to_vec())
+}
+/// An interrupted comparison is an error: nothing may be deleted because of it.
+fn same_content(a: &Path, b: &Path, stop: &AtomicBool) -> Io<bool> {
     let (mut a, mut b) = (File::open(a)?, File::open(b)?);
     let (mut x, mut y) = (vec![0; 256 << 10], vec![0; 256 << 10]);
     loop {
+        if stop.load(Relaxed) { return Err(std::io::ErrorKind::Interrupted.into()) }
         let n = a.read(&mut x)?;
         if n == 0 { return Ok(b.read(&mut y[..1])? == 0) }
         match b.read_exact(&mut y[..n]) {
@@ -175,9 +192,9 @@ impl Db {
     }
     /// Only photos that share their size with another one are worth opening.
     fn without_head(&self) -> Result<Vec<Job>> {
-        self.jobs("SELECT p.id,p.path,p.size,p.mtime FROM photos p WHERE p.missing=0 AND p.offline=0 AND p.size>0
+        self.jobs(&format!("SELECT p.id,p.path,p.size,p.mtime FROM photos p WHERE p.missing=0 AND p.offline=0 AND p.size>0 AND p.id NOT IN ({MOVING})
             AND p.size IN (SELECT size FROM photos WHERE missing=0 AND offline=0 GROUP BY size HAVING count(*)>1)
-            AND NOT EXISTS(SELECT 1 FROM hashes h WHERE h.photo_id=p.id AND h.size=p.size AND h.mtime=p.mtime) ORDER BY p.path")
+            AND NOT EXISTS(SELECT 1 FROM hashes h WHERE h.photo_id=p.id AND h.size=p.size AND h.mtime=p.mtime) ORDER BY p.path"))
     }
     /// And only those that also begin the same are read whole.
     fn without_full(&self) -> Result<Vec<Job>> {
@@ -195,7 +212,7 @@ impl Db {
     }
     fn copies(&self) -> Result<Vec<Row>> {
         self.con.prepare_cached(&format!("SELECT h.full,p.id,p.path,p.name,p.size,p.mtime,p.sort,EXISTS(SELECT 1 FROM kept_copies k WHERE k.photo_id=p.id AND k.full=h.full),p.turn
-            FROM {LIVE} WHERE h.full IN (SELECT h.full FROM {LIVE} WHERE h.full IS NOT NULL GROUP BY 1 HAVING count(*)>1) ORDER BY h.full,p.id"))?
+            FROM {LIVE} WHERE p.id NOT IN ({MOVING}) AND h.full IN (SELECT h.full FROM {LIVE} WHERE h.full IS NOT NULL GROUP BY 1 HAVING count(*)>1) ORDER BY h.full,p.id"))?
             .query_map([], |r| Ok(Row { full: r.get(0)?, id: r.get(1)?, path: r.get(2)?, name: r.get(3)?, size: r.get(4)?, mtime: r.get(5)?, sort: r.get(6)?, kept: r.get(7)?, turn: r.get(8)? }))?.collect()
     }
     fn tag_names(&self, ids: &[i64]) -> Result<HashMap<i64, Vec<String>>> {
@@ -223,12 +240,12 @@ impl Db {
 
 // ---- groups for the window ----
 #[derive(Serialize, Clone, PartialEq, Debug)]
-pub struct Copy { pub id: i64, v: String, pub name: String, pub path: String, pub place: String, tags: Vec<String>, pub drop: bool, pub away: bool, /** name of the cloud it is in */ pub cloud: Option<String> }
+pub struct Copy { pub id: i64, v: String, pub name: String, pub path: String, pub place: String, tags: Vec<String>, pub drop: bool, pub away: bool, /** name of the cloud it is in */ pub cloud: Option<String>, /** a live photo, its short video goes with it */ pub live: bool }
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind { /** something to clean */ Clean, /** only copies on other disks and in a cloud */ Backup, /** the user wants them all */ Left }
 #[derive(Serialize, Clone, PartialEq, Debug)]
-pub struct Group { key: String, pub kind: Kind, pub size: i64, sort: i64, pub copies: Vec<Copy> }
+pub struct Group { key: String, pub kind: Kind, pub video: bool, pub size: i64, sort: i64, pub copies: Vec<Copy> }
 /// `turn` changes with every change of the groups, so the window knows when to ask for them again.
 #[derive(Serialize, Debug)]
 pub struct Counts { pub photos: usize, pub groups: usize, turn: u64, busy: bool }
@@ -317,7 +334,8 @@ impl Library {
         jobs.retain(|j| !tried.contains(&(j.id, j.size, j.mtime)));
         for j in jobs {
             if over() { return Ok(true) }
-            match read(&j, u64::MAX) { Some(h) => self.db().set_full(&j, &h)?, None => { tried.insert((j.id, j.size, j.mtime)); } }
+            let whole = if j.size > LARGE { sampled(Path::new(&j.path), j.size, j.mtime) } else { read(&j, u64::MAX) };
+            match whole { Some(h) => self.db().set_full(&j, &h)?, None => { tried.insert((j.id, j.size, j.mtime)); } }
         }
         Ok(false)
     }
@@ -325,11 +343,13 @@ impl Library {
     pub fn regroup(&self) -> Result<bool> {
         // Held to the end, so an older result cannot replace a newer one.
         let mut seen = self.copies.seen.lock().unwrap_or_else(|e| e.into_inner());
-        let (rows, tags) = {
+        let (rows, tags, live) = {
             let db = self.copies.db();
             let rows = db.copies()?;
             let tags = db.tag_names(&rows.iter().map(|r| r.id).collect::<Vec<_>>())?;
-            (rows, tags)
+            let mut live = HashSet::new();
+            for r in &rows { if db.moving(r.id)?.is_some() { live.insert(r.id); } }
+            (rows, tags, live)
         };
         let mut next = Seen::new();
         for r in &rows {
@@ -340,7 +360,7 @@ impl Library {
             if let Some(f) = file { next.insert(r.id, (r.path.clone(), r.size, r.mtime, f)); }
         }
         *seen = next;
-        let mut groups: Vec<Group> = rows.chunk_by(|a, b| a.full == b.full).filter_map(|rows| self.group(rows, &tags, &seen)).collect();
+        let mut groups: Vec<Group> = rows.chunk_by(|a, b| a.full == b.full).filter_map(|rows| self.group(rows, &tags, &live, &seen)).collect();
         groups.sort_by(|a, b| b.sort.cmp(&a.sort).then_with(|| a.key.cmp(&b.key)));
         let mut now = self.copies.now.lock().unwrap();
         if **now == groups { return Ok(false) }
@@ -348,7 +368,7 @@ impl Library {
         self.copies.turn.fetch_add(1, Relaxed);
         Ok(true)
     }
-    fn group(&self, rows: &[Row], tags: &HashMap<i64, Vec<String>>, seen: &Seen) -> Option<Group> {
+    fn group(&self, rows: &[Row], tags: &HashMap<i64, Vec<String>>, live: &HashSet<i64>, seen: &Seen) -> Option<Group> {
         let rows: Vec<&Row> = rows.iter().filter(|r| seen.contains_key(&r.id)).collect();
         let id = |r: &Row| seen[&r.id].3;
         let list: Vec<Candidate> = rows.iter().map(|r| Candidate {
@@ -359,11 +379,11 @@ impl Library {
             let r = rows[i];
             if !files.insert(id(r)) { continue } // another path to a file that is already here
             left &= r.kept;
-            copies.push(Copy { id: r.id, v: turned_version(r.size, r.mtime, r.turn), name: r.name.clone(), path: r.path.clone(), place: place(&self.rules, &r.path), tags: tags.get(&r.id).cloned().unwrap_or_default(), drop, away, cloud: self.rules.parent(&r.path).and_then(|d| self.rules.cloud(d)).map(|c| c.name) });
+            copies.push(Copy { id: r.id, v: turned_version(r.size, r.mtime, r.turn), name: r.name.clone(), path: r.path.clone(), place: place(&self.rules, &r.path), tags: tags.get(&r.id).cloned().unwrap_or_default(), drop, away, cloud: self.rules.parent(&r.path).and_then(|d| self.rules.cloud(d)).map(|c| c.name), live: live.contains(&r.id) });
         }
         if copies.len() < 2 { return None }
         let kind = if copies.iter().any(|c| c.drop) { Kind::Clean } else if left { Kind::Left } else { Kind::Backup };
-        Some(Group { key: rows[0].full.iter().map(|b| format!("{b:02x}")).collect(), kind, size: rows[0].size, sort: rows.iter().map(|r| r.sort).min()?, copies })
+        Some(Group { key: rows[0].full.iter().map(|b| format!("{b:02x}")).collect(), kind, video: self.rules.is_video(&rows[0].path), size: rows[0].size, sort: rows.iter().map(|r| r.sort).min()?, copies })
     }
     /// “Leave them all” for the given copies, or offer them again (no ids = all).
     pub fn leave_copies(&self, ids: &[i64], leave: bool) -> Result<()> {
@@ -373,11 +393,26 @@ impl Library {
         Ok(())
     }
 
+    /// The short videos of live photos that go away in `plans`, each to be compared with the video of the photo that stays.
+    fn moving_parts(&self, plans: &[Plan]) -> Result<Vec<(i64, Plan)>> {
+        let db = self.files();
+        let every: Vec<i64> = plans.iter().flat_map(|p| p.drop.iter().copied()).collect();
+        // Without videos shared with another photo that stays.
+        let going: HashSet<i64> = db.live(&every)?.into_iter().collect();
+        let mut out = vec![];
+        for plan in plans {
+            let keep = plan.keep.iter().filter_map(|k| db.moving(*k).transpose()).collect::<Result<Vec<_>>>()?;
+            for id in &plan.drop { if let Some(video) = db.moving(*id)?.filter(|v| going.contains(v)) { out.push((*id, Plan { keep: keep.clone(), drop: vec![video] })) } }
+        }
+        Ok(out)
+    }
+
     /// Deletes copies using `how`. Whatever the plan says, a file goes only if another one with the same content stays.
     pub fn clean(&self, plans: &[Plan], how: impl Fn(&[PathBuf])) -> Result<Cleaned> {
         let _alone = self.copies.deleting();
         self.copies.stop.store(false, Relaxed);
         *self.copies.progress.lock().unwrap() = (0, plans.iter().map(|p| p.drop.len()).sum());
+        let moving = self.moving_parts(plans)?; // while the photos are still there
         let mut out = Cleaned::default();
         let (mut stay, mut go, mut asked) = (HashSet::new(), HashSet::new(), HashSet::new());
         let (mut batch, mut since) = (vec![], Instant::now());
@@ -401,6 +436,18 @@ impl Library {
             }
         }
         self.delete(batch, &mut out, &how)?;
+        // The videos follow their photos under the same rule. One that has no equal stays, and then shows up as a video of its own.
+        let mut extra = Cleaned::default();
+        for (photo, plan) in moving {
+            if !out.removed.contains(&photo) || self.copies.stop.load(Relaxed) || !asked.insert(plan.drop[0]) { continue }
+            if let Ok(p) = self.check(plan.drop[0], &plan, &stay, &go) {
+                stay.insert(p.keep_look.file);
+                go.insert(p.look.file);
+                self.delete(vec![p], &mut extra, &how)?;
+            }
+        }
+        out.bytes += extra.bytes;
+        out.lost.extend(extra.lost);
         self.regroup()?;
         self.touch();
         Ok(out)
@@ -418,7 +465,7 @@ impl Library {
             if keep_look.offline || go.contains(&keep_look.file) { continue }
             let one = keep_look.file == look.file || std::fs::canonicalize(&path).ok().zip(std::fs::canonicalize(&keep_path).ok()).is_none_or(|(a, b)| a == b);
             if one || keep_look.file.disk != look.file.disk && same_folder(&path, &keep_path) != Some(false) { why = Why::Same; continue }
-            match keep_look.size == look.size && same_content(&path, &keep_path).map_err(|_| Why::Unreadable)? {
+            match keep_look.size == look.size && same_content(&path, &keep_path, &self.copies.stop).map_err(|_| if self.copies.stop.load(Relaxed) { Why::Stopped } else { Why::Unreadable })? {
                 true => return Ok(Pair { drop: id, path, look, keep, keep_path, keep_look }),
                 false => why = Why::Changed,
             }

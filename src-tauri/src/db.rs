@@ -1,9 +1,10 @@
 //! Database: cache of found photos, and tags. The photos themselves are never written to.
 use crate::meta::{self, Meta};
 use crate::rules::{Rules, fold, nfc};
+use crate::video;
 use rusqlite::{Connection, OptionalExtension, Result, Row, TransactionBehavior, params, params_from_iter, types::Value as Sql};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 const SCHEMA: &str = "
@@ -25,6 +26,9 @@ CREATE INDEX IF NOT EXISTS photo_tags_tag ON photo_tags(tag_id);
 CREATE TABLE IF NOT EXISTS dismissed(
   photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE, key TEXT NOT NULL, PRIMARY KEY(photo_id, key)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS videos(
+  photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE, ms INTEGER NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL, stem TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS videos_stem ON videos(stem);
 ";
 /// Added after 1.0.0. `gps` says the position was already looked for, so photos without one are not read again and again.
 const POSITION: &str = "ALTER TABLE photos ADD COLUMN lat REAL; ALTER TABLE photos ADD COLUMN lon REAL; ALTER TABLE photos ADD COLUMN gps INTEGER NOT NULL DEFAULT 0;";
@@ -33,6 +37,11 @@ const TURN: &str = "ALTER TABLE photos ADD COLUMN turn INTEGER NOT NULL DEFAULT 
 /// A suggestion the user has neither accepted nor dismissed yet.
 const OPEN: &str = "NOT EXISTS(SELECT 1 FROM photo_tags x JOIN tags t ON t.id=x.tag_id WHERE x.photo_id=s.photo_id AND t.key=s.key)
   AND NOT EXISTS(SELECT 1 FROM dismissed d WHERE d.photo_id=s.photo_id AND d.key=s.key)";
+
+/// The moving parts of live photos: a short video next to a photo of the same name. They belong to the photo and are not listed.
+/// Only `stem` (the key without extension) of videos short enough is stored, the rest follows from the files that exist right now.
+pub(crate) const LIVE: &str = "SELECT v.photo_id FROM videos v WHERE v.stem<>'' AND EXISTS(SELECT 1 FROM photos q WHERE q.missing=0 AND q.key IN
+  (v.stem||'.heic',v.stem||'.jpg',v.stem||'.jpeg',v.stem||'.heif',v.stem||'.HEIC',v.stem||'.JPG',v.stem||'.JPEG',v.stem||'.HEIF'))";
 
 pub struct Rec { pub path: String, pub size: i64, pub mtime: i64, pub offline: bool, pub meta: Option<Meta> }
 #[derive(Clone)]
@@ -43,7 +52,7 @@ pub struct FileRow { pub path: String, pub v: String, pub offline: bool, pub thu
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Filter {
-    pub tags: Vec<i64>, pub suggestion: String, pub untagged: bool, pub text: String,
+    pub tags: Vec<i64>, pub suggestion: String, pub untagged: bool, pub videos: bool, pub text: String,
     /// Boxes [west, south, east, north] on the map; the photo lies in at least one. West greater than east crosses the 180° meridian.
     pub area: Vec<[f64; 4]>,
 }
@@ -55,11 +64,13 @@ pub struct Named { pub id: i64, pub name: String, pub n: i64 }
 #[derive(Serialize)]
 pub struct Suggestion { pub kind: i64, pub key: String, pub name: String, pub n: i64 }
 #[derive(Serialize)]
-pub struct Detail { id: i64, name: String, path: String, size: i64, taken: Option<i64>, sort: i64, place: String, offline: bool, v: String, tags: Vec<Named>, suggestions: Vec<Suggestion> }
+pub struct Detail { id: i64, name: String, path: String, size: i64, taken: Option<i64>, sort: i64, place: String, offline: bool, v: String, tags: Vec<Named>, suggestions: Vec<Suggestion>, video: Option<Video>, live: Option<i64> }
+#[derive(Serialize)]
+pub struct Video { ms: i64, w: i64, h: i64 }
 #[derive(Serialize)]
 pub struct Summary { tags: Vec<Named>, suggestions: Vec<Suggestion> }
 #[derive(Serialize)]
-pub struct Overview { total: i64, untagged: i64, tags: Vec<Named>, recent: Vec<Named>, suggestions: Vec<Suggestion> }
+pub struct Overview { total: i64, videos: i64, untagged: i64, tags: Vec<Named>, recent: Vec<Named>, suggestions: Vec<Suggestion> }
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Done { pub n: usize, pub name: String }
 
@@ -150,13 +161,15 @@ impl Db {
         let (meta, gps) = match (&f.meta, &row) {
             (Some(m), _) => (m.clone(), true),
             (None, Some(r)) if r.size == f.size && r.mtime == f.mtime =>
-                self.con.query_row("SELECT taken, place, lat, lon FROM photos WHERE id=?", [r.id], |x| Ok((Meta { taken: x.get(0)?, place: x.get(1)?, at: x.get::<_, Option<f64>>(2)?.zip(x.get(3)?) }, r.gps)))?,
+                self.con.query_row("SELECT taken, place, lat, lon FROM photos WHERE id=?", [r.id], |x| Ok((Meta { taken: x.get(0)?, place: x.get(1)?, at: x.get::<_, Option<f64>>(2)?.zip(x.get(3)?), video: None }, r.gps)))?,
             _ => (Meta::default(), false),
         };
         let name = nfc(self.rules.name(&f.path));
         let month = meta.taken.map(meta::month_label).unwrap_or_default();
-        let search = fold(&format!("{} {} {}", f.path, meta.place, month));
-        let sort = meta.taken.unwrap_or(f.mtime.div_euclid(1_000_000_000));
+        let video = self.rules.is_video(&f.path);
+        let search = fold(&format!("{} {} {}{}", f.path, meta.place, month, if video { " video" } else { "" }));
+        let written = f.mtime.div_euclid(1_000_000_000);
+        let sort = meta.taken.unwrap_or_else(|| if video { video::local(written) } else { written });
         let p = params![f.path, key, name, search, f.size, f.mtime, f.offline, meta.taken, meta.place, sort, row.as_ref().map(|r| r.id), meta.at.map(|a| a.0), meta.at.map(|a| a.1), gps];
         let id = match &row {
             Some(r) => {
@@ -168,6 +181,7 @@ impl Db {
                 self.con.last_insert_rowid()
             }
         };
+        if video { self.apply_video(id, &key, f, meta.video, row.is_some_and(|r| r.size == f.size && r.mtime == f.mtime))? } else if row.is_some() { self.con.prepare_cached("DELETE FROM videos WHERE photo_id=?")?.execute([id])?; }
         self.con.prepare_cached("DELETE FROM suggestions WHERE photo_id=?")?.execute([id])?;
         for (kind, name) in [self.rules.suggest(&f.path), meta.place, month].iter().enumerate() {
             let k = fold(name);
@@ -176,6 +190,34 @@ impl Db {
             }
         }
         Ok(id)
+    }
+    fn apply_video(&self, id: i64, key: &str, f: &Rec, info: Option<video::Info>, same: bool) -> Result<()> {
+        // Not read this time (only in the cloud): keep what we know, unless the file has changed.
+        let old = || self.con.prepare_cached("SELECT ms,w,h FROM videos WHERE photo_id=?")?.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional();
+        let (ms, w, h): (i64, i64, i64) = match info { Some(v) => (v.ms, v.w, v.h), None if same => old()?.unwrap_or_default(), None => (0, 0, 0) };
+        let stem = if video::maybe_live(key, ms, f.size, f.offline) { &key[..key.len() - 4] } else { "" };
+        self.con.prepare_cached("INSERT OR REPLACE INTO videos VALUES(?,?,?,?,?)")?.execute(params![id, ms, w, h, stem])?;
+        Ok(())
+    }
+    /// The short video of a live photo, and the key without extension that both share.
+    fn moving_part(&self, id: i64) -> Result<Option<(i64, String)>> {
+        let key: Option<String> = self.con.prepare_cached("SELECT key FROM photos WHERE id=? AND missing=0")?.query_row([id], |r| r.get(0)).optional()?;
+        let Some((stem, ext)) = key.as_deref().and_then(|k| k.rsplit_once('.')) else { return Ok(None) };
+        if !["heic", "heif", "jpg", "jpeg"].iter().any(|e| ext.eq_ignore_ascii_case(e)) { return Ok(None) }
+        self.con.prepare_cached("SELECT p.id FROM videos v JOIN photos p ON p.id=v.photo_id WHERE v.stem=? AND p.missing=0")?.query_row([stem], |r| Ok((r.get(0)?, stem.to_string()))).optional()
+    }
+    pub(crate) fn moving(&self, id: i64) -> Result<Option<i64>> { Ok(self.moving_part(id)?.map(|m| m.0)) }
+    /// Videos that belong to these live photos. When another photo of the same name stays, so does its video.
+    pub fn live(&self, ids: &[i64]) -> Result<Vec<i64>> {
+        let going: HashSet<i64> = ids.iter().copied().collect();
+        let mut out = vec![];
+        for id in ids {
+            let Some((video, stem)) = self.moving_part(*id)?.filter(|(v, _)| !going.contains(v) && !out.contains(v)) else { continue };
+            let photos: Vec<i64> = self.con.prepare_cached("SELECT id FROM photos WHERE missing=0 AND id<>?2 AND key IN (?1||'.heic',?1||'.jpg',?1||'.jpeg',?1||'.heif',?1||'.HEIC',?1||'.JPG',?1||'.JPEG',?1||'.HEIF')")?
+                .query_map(params![stem, video], |r| r.get(0))?.collect::<Result<_>>()?;
+            if photos.iter().all(|p| going.contains(p)) { out.push(video) }
+        }
+        Ok(out)
     }
     fn find_moved(&self, f: &Rec, except: i64) -> Result<Option<Known>> {
         let mut st = self.con.prepare_cached(&format!("SELECT {KNOWN} FROM photos WHERE size=? AND mtime=? AND id<>?"))?;
@@ -208,14 +250,14 @@ impl Db {
 
     /// Newest photos that still have no thumbnail.
     pub fn without_thumb(&self, among: i64) -> Result<Vec<i64>> {
-        self.con.prepare_cached("SELECT id FROM (SELECT id,thumb_v,offline FROM photos WHERE missing=0 ORDER BY sort DESC, id LIMIT ?) WHERE thumb_v='' AND offline=0")?
+        self.con.prepare_cached(&format!("SELECT id FROM (SELECT id,thumb_v,offline FROM photos WHERE missing=0 AND id NOT IN ({LIVE}) ORDER BY sort DESC, id LIMIT ?) WHERE thumb_v='' AND offline=0"))?
             .query_map([among], |r| r.get(0))?.collect()
     }
 
     // ---- reading ----
     /// Condition and order for the photos that match the filter, newest first.
     fn matching(f: &Filter) -> (String, Vec<Sql>) {
-        let mut sql = "p.missing=0".to_string();
+        let mut sql = format!("p.missing=0 AND p.id NOT IN ({LIVE})");
         let mut args: Vec<Sql> = vec![];
         for t in &f.tags {
             sql += " AND EXISTS(SELECT 1 FROM photo_tags x WHERE x.photo_id=p.id AND x.tag_id=?)";
@@ -226,6 +268,7 @@ impl Db {
             args.push(f.suggestion.clone().into());
         }
         if f.untagged { sql += " AND NOT EXISTS(SELECT 1 FROM photo_tags x WHERE x.photo_id=p.id)" }
+        if f.videos { sql += " AND p.id IN (SELECT photo_id FROM videos)" }
         for w in fold(&f.text).split_whitespace() {
             sql += " AND (instr(p.search,?)>0 OR EXISTS(SELECT 1 FROM photo_tags x JOIN tags t ON t.id=x.tag_id WHERE x.photo_id=p.id AND instr(t.key,?)>0))";
             args.extend([w.to_string().into(), w.to_string().into()]);
@@ -239,10 +282,10 @@ impl Db {
         }
         (sql + " ORDER BY p.sort DESC, p.id", args)
     }
-    /// Photo ids, each with its year and month for the headings.
-    pub fn list(&self, f: &Filter) -> Result<Vec<(i64, i64)>> {
+    /// Ids, each with its year and month for the headings, and 1 for a video.
+    pub fn list(&self, f: &Filter) -> Result<Vec<(i64, i64, i64)>> {
         let (matching, args) = Self::matching(f);
-        self.con.prepare(&format!("SELECT p.id, p.sort FROM photos p WHERE {matching}"))?.query_map(params_from_iter(args), |r| Ok((r.get(0)?, meta::year_month(r.get(1)?))))?.collect()
+        self.con.prepare(&format!("SELECT p.id, p.sort, p.id IN (SELECT photo_id FROM videos) FROM photos p WHERE {matching}"))?.query_map(params_from_iter(args), |r| Ok((r.get(0)?, meta::year_month(r.get(1)?), r.get(2)?)))?.collect()
     }
     pub fn map(&self, f: &Filter) -> Result<Map> {
         let (matching, args) = Self::matching(f);
@@ -261,12 +304,15 @@ impl Db {
     }
     fn detail(&self, id: i64) -> Result<Detail> {
         let mut d = self.con.prepare_cached("SELECT name,path,size,mtime,taken,sort,place,offline,turn FROM photos WHERE id=?")?.query_row([id], |r| Ok(Detail {
-            id, name: r.get(0)?, path: r.get(1)?, size: r.get(2)?, v: turned_version(r.get(2)?, r.get(3)?, r.get(8)?), taken: r.get(4)?, sort: r.get(5)?, place: r.get(6)?, offline: r.get(7)?, tags: vec![], suggestions: vec![],
+            id, name: r.get(0)?, path: r.get(1)?, size: r.get(2)?, v: turned_version(r.get(2)?, r.get(3)?, r.get(8)?), taken: r.get(4)?, sort: r.get(5)?, place: r.get(6)?, offline: r.get(7)?, tags: vec![], suggestions: vec![], video: None, live: None,
         }))?;
         d.tags = self.con.prepare_cached("SELECT t.id,t.name FROM photo_tags x JOIN tags t ON t.id=x.tag_id WHERE x.photo_id=? ORDER BY t.key")?
             .query_map([id], |r| Ok(Named { id: r.get(0)?, name: r.get(1)?, n: 1 }))?.collect::<Result<_>>()?;
         d.suggestions = self.con.prepare_cached(&format!("SELECT min(s.kind),s.key,s.name,1 FROM suggestions s WHERE s.photo_id=? AND {OPEN} GROUP BY s.key ORDER BY 1"))?
             .query_map([id], suggestion)?.collect::<Result<_>>()?;
+        d.video = self.con.prepare_cached("SELECT ms,w,h FROM videos WHERE photo_id=?")?.query_row([id], |r| Ok(Video { ms: r.get(0)?, w: r.get(1)?, h: r.get(2)? })).optional()?;
+        // Playing one that is only in the cloud would download it without asking.
+        if d.video.is_none() { d.live = self.live(&[id])?.pop().filter(|v| self.file(*v).is_some_and(|f| !f.offline)) }
         Ok(d)
     }
     pub fn summary(&self, ids: &[i64]) -> Result<Summary> {
@@ -281,12 +327,13 @@ impl Db {
     pub fn overview(&self) -> Result<Overview> {
         let count = |sql: &str| self.con.prepare_cached(sql)?.query_row([], |r| r.get(0));
         Ok(Overview {
-            total: count("SELECT count(*) FROM photos WHERE missing=0")?,
-            untagged: count("SELECT count(*) FROM photos p WHERE missing=0 AND NOT EXISTS(SELECT 1 FROM photo_tags x WHERE x.photo_id=p.id)")?,
-            tags: self.con.prepare_cached("SELECT t.id,t.name,count(p.id) FROM tags t LEFT JOIN photo_tags x ON x.tag_id=t.id LEFT JOIN photos p ON p.id=x.photo_id AND p.missing=0 GROUP BY t.id ORDER BY t.key")?
+            total: count(&format!("SELECT count(*) FROM photos WHERE missing=0 AND id NOT IN ({LIVE})"))?,
+            videos: count(&format!("SELECT count(*) FROM videos v JOIN photos p ON p.id=v.photo_id WHERE p.missing=0 AND p.id NOT IN ({LIVE})"))?,
+            untagged: count(&format!("SELECT count(*) FROM photos p WHERE missing=0 AND p.id NOT IN ({LIVE}) AND NOT EXISTS(SELECT 1 FROM photo_tags x WHERE x.photo_id=p.id)"))?,
+            tags: self.con.prepare_cached(&format!("SELECT t.id,t.name,count(p.id) FROM tags t LEFT JOIN photo_tags x ON x.tag_id=t.id LEFT JOIN photos p ON p.id=x.photo_id AND p.missing=0 AND p.id NOT IN ({LIVE}) GROUP BY t.id ORDER BY t.key"))?
                 .query_map([], named)?.collect::<Result<_>>()?,
             recent: self.con.prepare_cached("SELECT id,name,0 FROM tags WHERE used>0 ORDER BY used DESC LIMIT 9")?.query_map([], named)?.collect::<Result<_>>()?,
-            suggestions: self.con.prepare_cached(&format!("SELECT s.kind,s.key,min(s.name),count(*) FROM suggestions s JOIN photos p ON p.id=s.photo_id WHERE p.missing=0 AND {OPEN} GROUP BY s.kind,s.key ORDER BY 4 DESC, 2"))?
+            suggestions: self.con.prepare_cached(&format!("SELECT s.kind,s.key,min(s.name),count(*) FROM suggestions s JOIN photos p ON p.id=s.photo_id WHERE p.missing=0 AND p.id NOT IN ({LIVE}) AND {OPEN} GROUP BY s.kind,s.key ORDER BY 4 DESC, 2"))?
                 .query_map([], suggestion)?.collect::<Result<_>>()?,
         })
     }

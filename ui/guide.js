@@ -1,11 +1,12 @@
 // First-run guide and tour. As soon as the first photos are found, they replace the drawn ones.
-import { $, call, foto, h, icon, num, photosN } from './lib.js'
+import { $, call, foto, h, icon, num } from './lib.js'
+import { mediaN } from './video.js'
 
 const ART = [['#8ecbe8', '#3f8f6d'], ['#f6b73c', '#e2703a'], ['#c9b6e4', '#6a5a9e'], ['#f3c6c0', '#b3566b'], ['#bfe0b0', '#3b7a57']]
 let own = []
 async function loadOwn() {
   if (own.length >= 12) return
-  const ids = (await call('list', {})).map(r => r[0])
+  const ids = (await call('list', {})).filter(r => !r[2]).map(r => r[0]) // a video may have no still
   const pick = Array.from({ length: Math.min(12, ids.length) }, (_, i) => ids[Math.floor(i * ids.length / 12)])
   own = pick.length ? (await call('details', { ids: [...new Set(pick)] })).filter(p => !p.offline) : []
 }
@@ -50,22 +51,22 @@ const SCREENS = {
   hello: next => [
     h('div.scene.peek', [[-92, -11], [92, 10], [-36, -4], [40, 5]].map(([x, r], i) => photo(i, { '--x': x + 'px', '--r': r + 'deg', '--d': .15 + i * .12 + 's' })), h('div.box', { 'data-label': 'Šuplík' })),
     h('h2', 'Všechny vaše fotky v jednom šuplíku'),
-    h('p', 'Šuplík najde fotky, které máte v počítači, a pomůže vám si je popsat, abyste je příště hned našli.'),
+    h('p', 'Šuplík najde fotky a videa, které máte v počítači, a pomůže vám si je popsat, abyste je příště hned našli.'),
     go(replay ? 'Pokračovat' : 'Začít', next)
   ],
   where: next => {
     const choose = async (cmd, args) => { if (await call(cmd, args) !== false) next() }
     return [
-      h('h2', 'Kde mám fotky hledat?'),
+      h('h2', 'Kde mám fotky a videa hledat?'),
       h('div.choices',
         h('button.choice', { onclick: () => choose('whole', { n: 1 }) }, icon('computer'), h('b', 'V celém počítači'), h('span', 'Nejjednodušší volba. Projdu i připojené disky.')),
         h('button.choice', { onclick: () => choose('pick_folder') }, icon('folder'), h('b', 'Jen v jedné složce'), h('span', 'Vyberete ji v dalším okně. Další můžete přidat později.'))),
-      h('div.safe', icon('shield'), h('span', 'Vaše fotky zůstanou, kde jsou. Hledání nic nepřesune, nesmaže ani nepošle na internet.'))
+      h('div.safe', icon('shield'), h('span', 'Vaše fotky a videa zůstanou, kde jsou. Hledání nic nepřesune, nesmaže ani nepošle na internet.'))
     ]
   },
   finding: next => {
     const box = h('div.box', { 'data-label': '0' }), scene = h('div.scene.drop', box)
-    const wait = h('p', 'Nemusíte čekat, hledání poběží dál samo.'), title = h('h2', 'Hledám vaše fotky…'), text = h('p', 'Pokud se počítač zeptá, jestli smím do některé složky, povolte to prosím.')
+    const wait = h('p', 'Nemusíte čekat, hledání poběží dál samo.'), title = h('h2', 'Hledám vaše fotky a videa…'), text = h('p', 'Pokud se počítač zeptá, jestli smím do některé složky, povolte to prosím.')
     let i = 0
     const timer = setInterval(async () => {
       const { progress } = await call('poll').catch(() => ({ progress: {} }))
@@ -78,8 +79,10 @@ const SCREENS = {
       }
       if (progress.finished && !progress.scanning) {
         wait.style.visibility = 'hidden'
-        title.textContent = progress.found ? 'Mám je!' : 'Zatím jsem žádné fotky nenašel'
-        text.textContent = progress.found ? `V šuplíku ${progress.found > 1 && progress.found < 5 ? 'jsou' : 'je'} ${photosN(progress.found)}.` : 'Později můžete přidat jinou složku tlačítkem Složky nahoře.'
+        title.textContent = progress.found ? 'Mám je!' : 'Zatím jsem nic nenašel'
+        // Not the running count: that one includes the short videos of live photos.
+        const { overview: o } = progress.found ? await call('state') : {}
+        text.textContent = o ? `V šuplíku: ${mediaN(o.total - o.videos, o.videos)}.` : 'Později můžete přidat jinou složku tlačítkem Složky nahoře.'
       }
     }, 650)
     stop = () => clearInterval(timer)
@@ -108,10 +111,10 @@ const SCREENS = {
 
 const STOPS = [
   ['#searchbox', 'Hledání', 'Napište třeba „moře“ nebo „Praha“. Háčky a čárky řešit nemusíte.'],
-  ['#side', 'Štítky a návrhy', 'Kliknutím ukážete jen fotky s daným štítkem. Čárkovaně jsou návrhy, které čekají na potvrzení.'],
-  ['.tile', 'Fotka', 'Kliknutím ji zvětšíte. Kolečkem v rohu jich vyberete víc a popíšete je najednou.'],
-  ['#mode', 'Fotky, nebo mapa', 'Přepněte na mapu a uvidíte, kde fotky vznikly. Kliknutím na místo ukážete fotky odtud.'],
-  ['#rail', 'Časová osa', 'Klikněte na rok a hned jste u starších fotek. Můžete po ní i táhnout myší.'],
+  ['#side', 'Štítky a návrhy', 'Kliknutím ukážete jen to, co má daný štítek. Čárkovaně jsou návrhy, které čekají na potvrzení.'],
+  ['.tile', 'Fotky a videa', 'Kliknutím fotku zvětšíte a video otevřete. Kolečkem v rohu jich vyberete víc a popíšete je najednou.'],
+  ['#mode', 'Fotky, nebo mapa', 'Přepněte na mapu a uvidíte, kde fotky a videa vznikly. Kliknutím na místo ukážete, co je odtud.'],
+  ['#rail', 'Časová osa', 'Klikněte na rok a hned jste u starších snímků. Můžete po ní i táhnout myší.'],
   ['#open-help', 'Nápověda', 'Když si nebudete vědět rady, klikněte sem. Najdete tu i celého průvodce.']
 ]
 export function startTour() {

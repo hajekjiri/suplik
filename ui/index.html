@@ -10,12 +10,12 @@
 <body>
 <header id="top">
   <h1><img src="logo.svg" alt="" width="34" height="34">Šuplík</h1>
-  <label id="searchbox"><span data-icon="search"></span><input id="search" type="search" placeholder="Hledat podle názvu, místa nebo štítku" autocomplete="off" spellcheck="false" aria-label="Hledat fotky"></label>
+  <label id="searchbox"><span data-icon="search"></span><input id="search" type="search" placeholder="Hledat podle názvu, místa nebo štítku" autocomplete="off" spellcheck="false" aria-label="Hledat fotky a videa"></label>
   <label id="sizebox" title="Velikost náhledů"><span data-icon="small"></span><input id="size" type="range" min="120" max="320" step="10" aria-label="Velikost náhledů"><span data-icon="big"></span></label>
   <button id="open-settings" class="plain"><span data-icon="folder"></span>Složky</button>
   <button id="open-help" class="plain"><span data-icon="help"></span>Nápověda</button>
 </header>
-<nav id="side" aria-label="Třídění fotek"></nav>
+<nav id="side" aria-label="Třídění fotek a videí"></nav>
 <main id="main">
   <div id="bar">
     <div id="mode" role="group" aria-label="Jak fotky ukázat"><button id="as-grid" aria-pressed="true"><span data-icon="photos"></span>Fotky</button><button id="as-map" aria-pressed="false"><span data-icon="map"></span>Mapa</button></div>
@@ -28,9 +28,9 @@
   </div>
   <div id="map" hidden></div>
 </main>
-<section id="selection" aria-label="Vybrané fotky"></section>
+<section id="selection" aria-label="Vybrané položky"></section>
 <div id="status" role="status"></div>
-<div id="viewer" role="dialog" aria-modal="true" aria-label="Fotka" hidden></div>
+<div id="viewer" role="dialog" aria-modal="true" aria-label="Fotka nebo video" hidden></div>
 <div id="guide" role="dialog" aria-modal="true" aria-label="Průvodce" hidden></div>
 <div id="tour" role="dialog" aria-modal="true" aria-label="Prohlídka" hidden></div>
 <dialog id="dialog"></dialog>

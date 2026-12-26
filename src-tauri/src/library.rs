@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 #[derive(Clone, Default, Serialize)]
-pub struct Progress { pub scanning: bool, pub found: usize, pub folder: String, pub unreadable: usize, pub finished: bool }
+pub struct Progress { pub scanning: bool, pub found: usize, pub videos: usize, pub folder: String, pub unreadable: usize, pub finished: bool }
 
 pub struct Library {
     db: Mutex<Db>,
@@ -136,7 +136,7 @@ impl Library {
         for p in paths {
             match std::fs::symlink_metadata(&p) {
                 Ok(m) if m.is_dir() => if self.rules.included(&p, roots, ex, true) { dirs.push(p) },
-                Ok(m) if m.is_file() && self.rules.is_photo(&p) => if m.len() as i64 >= min { found.push((p, m)) } else { lost.push(p) },
+                Ok(m) if m.is_file() && self.rules.is_media(&p) => if m.len() as i64 >= min { found.push((p, m)) } else { lost.push(p) },
                 Err(e) if is_gone(&e) => lost.push(p),
                 _ => {}
             }
@@ -153,7 +153,7 @@ impl Library {
         let mut changed = !recs.is_empty();
         if !lost.is_empty() {
             let lost: HashSet<String> = lost.iter().map(|p| self.rules.key(p)).collect();
-            let folders: Vec<&String> = lost.iter().filter(|p| !self.rules.is_photo(p)).collect();
+            let folders: Vec<&String> = lost.iter().filter(|p| !self.rules.is_media(p)).collect();
             let mut rows = self.db().present()?;
             rows.retain(|(_, p)| { let k = self.rules.key(p); lost.contains(&k) || folders.iter().any(|d| self.rules.under_key(d, &k)) });
             changed |= self.drop_gone(rows, roots, ex, min)?;
@@ -216,9 +216,10 @@ impl Library {
             if self.rules.skip_dir(&p) && !roots.contains(&p) || ex.iter().any(|x| self.rules.under(x, &p)) { return }
             let out = out.clone();
             s.spawn(move |s| self.walk_dir(s, p, c, out));
-        } else if t.is_file() && self.rules.is_photo(&p) {
+        } else if t.is_file() && self.rules.is_media(&p) {
             let Ok(m) = e.metadata() else { return };
             if (m.len() as i64) < min { return }
+            if self.rules.is_video(&p) { self.progress.lock().unwrap().videos += 1 }
             let _ = out.send(match known.get(&self.rules.key(&p)) {
                 Some(k) if !k.missing && k.path == p && k.size == m.len() as i64 && k.mtime == mtime(&m) && k.offline == offline(&m) && (k.gps || k.offline) => Found::Same(k.id),
                 _ => Found::New(record(p, &m)),

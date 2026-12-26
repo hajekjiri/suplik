@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use serde_json::{Value, json};
 use std::sync::Arc;
-use suplik::{api, library::Library, streets::{Streets, Tile}, thumbs, update};
+use suplik::{api, library::Library, streets::{Streets, Tile}, thumbs, update, video};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -11,7 +11,7 @@ struct App { lib: Arc<Library>, pool: Arc<thumbs::Pool>, thumbs: std::path::Path
 fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Result<Value, String> {
     match &*cmd {
         "pick_folder" => {
-            let Some(p) = app.dialog().file().set_title("Vyberte složku s fotkami").blocking_pick_folder() else { return Ok(json!(false)) };
+            let Some(p) = app.dialog().file().set_title("Vyberte složku s fotkami nebo videi").blocking_pick_folder() else { return Ok(json!(false)) };
             let path = p.into_path().map_err(|e| e.to_string())?;
             api::call(&state.lib, "add_folder", json!({ "path": path }))?;
             Ok(json!(true))
@@ -20,6 +20,13 @@ fn call(app: AppHandle, state: State<'_, App>, cmd: String, args: Value) -> Resu
             let id = args["id"].as_i64().unwrap_or(-1);
             let f = state.lib.db().file(id).ok_or("The photo is gone.")?;
             tauri_plugin_opener::reveal_item_in_dir(&f.path).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        // Only a video the library knows: nothing else, least of all a program, can be started this way.
+        "open_video" => {
+            let id = args["id"].as_i64().unwrap_or(-1);
+            let f = state.lib.db().file(id).filter(|f| state.lib.rules.is_video(&f.path)).ok_or("The video is gone.")?;
+            tauri_plugin_opener::open_path(&f.path, None::<&str>).map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
         "update_install" => {
@@ -66,6 +73,17 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("foto", |ctx, req, respond| {
             let (app, path) = (ctx.app_handle().clone(), req.uri().path().to_string());
             let Some(state) = app.try_state::<App>() else { return };
+            // Playing must not wait behind thumbnails, and the pool may drop old requests.
+            if path.starts_with("/play/") {
+                let (lib, range) = (state.lib.clone(), req.headers().get("range").and_then(|r| r.to_str().ok()).map(str::to_string));
+                std::thread::spawn(move || {
+                    let p = video::play(&lib, &path, range.as_deref());
+                    let mut r = tauri::http::Response::builder().status(p.status).header("content-type", p.mime).header("accept-ranges", "bytes").header("cache-control", "no-store");
+                    if let Some(range) = &p.range { r = r.header("content-range", range) }
+                    respond.respond(r.body(p.body).unwrap());
+                });
+                return;
+            }
             state.pool.push({
                 let app = app.clone();
                 move |late| {

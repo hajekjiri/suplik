@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
-use suplik::{api, streets::Streets, thumbs};
+use suplik::{api, streets::Streets, thumbs, video};
 use tiny_http::{Header, Response, Server};
 
 fn main() {
@@ -32,6 +32,14 @@ fn main() {
         let (lib, dir, ui, pick) = (lib.clone(), data.join("thumbs"), ui.clone(), pick.clone());
         pool.push(move |late| {
             let url = req.url().split('?').next().unwrap().to_string();
+            if let Some(p) = url.strip_prefix("/foto").filter(|p| p.starts_with("/play/")) {
+                let range = req.headers().iter().find(|h| h.field.equiv("range")).map(|h| h.value.to_string());
+                let p = video::play(&lib, p, range.as_deref());
+                let mut r = Response::from_data(p.body).with_status_code(p.status).with_chunked_threshold(usize::MAX);
+                for (k, v) in [("content-type", Some(p.mime.to_string())), ("accept-ranges", Some("bytes".into())), ("content-range", p.range)] { if let Some(v) = v { r.add_header(Header::from_bytes(k, v).unwrap()) } }
+                let _ = req.respond(r);
+                return;
+            }
             let (status, mime, body) = if let Some(p) = url.strip_prefix("/foto") {
                 let a = thumbs::answer(&lib, &dir, p, late);
                 (a.status, a.mime, a.body)
@@ -41,7 +49,7 @@ fn main() {
                     // Even the “whole computer” button stays inside the given folder during development.
                     "pick_folder" | "whole" => api::call(&lib, "add_folder", json!({ "path": pick })).map(|_| json!(true)),
                     "streets" => { streets.want(serde_json::from_value(args["tiles"].clone()).unwrap_or_default()); Ok(Value::Null) }
-                    "map_source" | "reveal" | "download_page" | "update_install" => Ok(Value::Null),
+                    "map_source" | "reveal" | "open_video" | "download_page" | "update_install" => Ok(Value::Null),
                     _ => api::call(&lib, cmd, args),
                 };
                 match r { Ok(v) => (200, "application/json", v.to_string().into_bytes()), Err(e) => (500, "text/plain", e.into_bytes()) }

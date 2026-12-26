@@ -1,11 +1,12 @@
 //! Data inside a photo (EXIF): when and where it was taken and how it is rotated.
+use crate::video;
 use exif::{Exif, In, Reader, Tag, Value};
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::Path;
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Meta { pub taken: Option<i64>, pub place: String, pub at: Option<(f64, f64)> }
+pub struct Meta { pub taken: Option<i64>, pub place: String, pub at: Option<(f64, f64)>, pub video: Option<video::Info> }
 
 const MONTHS: [&str; 12] = ["Leden", "Únor", "Březen", "Duben", "Květen", "Červen", "Červenec", "Srpen", "Září", "Říjen", "Listopad", "Prosinec"];
 
@@ -28,6 +29,12 @@ fn exif(path: &Path) -> io::Result<Option<Exif>> {
 }
 /// `None` when the file cannot be read right now, so that what we learned earlier is not lost.
 pub fn read(path: &Path) -> Option<Meta> {
+    if crate::rules::has_video_ext(path) {
+        let v = video::read(path).ok()?;
+        let at = v.at.and_then(|(lat, lon)| position(lat, lon));
+        let place = at.and_then(|(lat, lon)| crate::places::nearest(lat, lon)).unwrap_or_default().to_string();
+        return Some(Meta { taken: v.taken, place, at, video: Some(v) });
+    }
     let Some(e) = exif(path).ok()? else { return Some(Meta::default()) };
     let at = coord(&e, Tag::GPSLatitude, Tag::GPSLatitudeRef, b'S')
         .zip(coord(&e, Tag::GPSLongitude, Tag::GPSLongitudeRef, b'W'))
@@ -37,7 +44,7 @@ pub fn read(path: &Path) -> Option<Meta> {
         Value::Ascii(v) => parse_date(v.first()?),
         _ => None,
     });
-    Some(Meta { taken, place, at })
+    Some(Meta { taken, place, at, video: None })
 }
 /// Cameras without a signal write zeros. Six decimals are 10 cm, and longitude 180 is the same place as -180.
 fn position(lat: f64, lon: f64) -> Option<(f64, f64)> {
@@ -56,7 +63,7 @@ fn coord(e: &Exif, tag: Tag, reference: Tag, negative: u8) -> Option<f64> {
     let neg = matches!(&e.get_field(reference, In::PRIMARY)?.value, Value::Ascii(r) if r.first().and_then(|r| r.first()) == Some(&negative));
     deg.is_finite().then_some(if neg { -deg } else { deg })
 }
-fn parse_date(b: &[u8]) -> Option<i64> {
+pub fn parse_date(b: &[u8]) -> Option<i64> {
     let d = exif::DateTime::from_ascii(b).ok()?;
     let ok = (1950..=2100).contains(&d.year) && (1..=12).contains(&d.month) && (1..=31).contains(&d.day);
     ok.then(|| days(d.year.into(), d.month.into(), d.day.into()) * 86400 + i64::from(d.hour) * 3600 + i64::from(d.minute) * 60 + i64::from(d.second))

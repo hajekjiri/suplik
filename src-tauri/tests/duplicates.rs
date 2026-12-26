@@ -357,3 +357,51 @@ fn upgrade_from_1_0_0_keeps_everything() {
         assert_eq!(lib.copies.groups()[0].copies.iter().map(|c| c.id).collect::<Vec<_>>(), [42, 41]); // the tagged one stays
     }
 }
+
+/// The smallest MOV that says how long it is.
+fn mov(p: &Path, ms: u32, seed: u8) {
+    let atom = |kind: &[u8; 4], body: &[u8]| [&(body.len() as u32 + 8).to_be_bytes(), &kind[..], body].concat();
+    let head = [&[0; 12][..], &1000u32.to_be_bytes(), &ms.to_be_bytes(), &[0; 80]].concat();
+    fs::write(p, [atom(b"ftyp", b"qt  \0\0\0\0"), atom(b"mdat", &[seed; 30_000]), atom(b"moov", &atom(b"mvhd", &head))].concat()).unwrap();
+}
+#[test]
+fn live_photo_copy_goes_with_its_video() {
+    let e = env();
+    for (dir, seed) in [("Svatba", 1), ("Stažené", 1), ("Jiné", 2)] { e.put(&format!("{dir}/IMG_1.JPG"), 5); mov(&e.root.join(dir).join("IMG_1.MOV"), 2900, seed) }
+    e.look();
+    let g = e.groups();
+    assert_eq!((g.len(), g[0].copies.len(), g[0].video), (1, 3, false)); // only the photo, its videos are not offered by themselves
+    assert!(g[0].copies.iter().all(|c| c.live));
+    let id = |dir: &str| g[0].copies.iter().find(|c| c.path.contains(dir)).unwrap().id;
+    let r = e.clean(&[id("Svatba")], &[id("Stažené"), id("Jiné")]);
+    assert_eq!((r.removed.len(), r.skipped.len()), (2, 0));
+    assert!(e.root.join("Svatba/IMG_1.MOV").exists() && !e.root.join("Stažené/IMG_1.MOV").exists());
+    // A different video is never deleted; without its photo it is listed by itself.
+    assert!(e.root.join("Jiné/IMG_1.MOV").exists());
+    assert_eq!(e.lib.db().list(&Filter { videos: true, ..Default::default() }).unwrap().len(), 1);
+}
+#[test]
+fn large_videos_are_sampled_first_and_compared_before_deletion() {
+    use std::io::{Seek, SeekFrom, Write};
+    let e = env();
+    const SIZE: u64 = 80 << 20;
+    // `at` is where one byte differs
+    let big = |name: &str, at: Option<u64>| {
+        let mut f = fs::File::create(e.root.join(name)).unwrap();
+        f.write_all(&[7; 20_000]).unwrap();
+        f.set_len(SIZE).unwrap();
+        if let Some(at) = at { f.seek(SeekFrom::Start(at)).unwrap(); f.write_all(&[1]).unwrap() }
+    };
+    big("a.mp4", None);
+    big("b.mp4", None);
+    big("end.mp4", Some(SIZE - 1));
+    big("between.mp4", Some(1 << 20)); // no sample reads this place
+    e.look();
+    let g = e.groups();
+    assert_eq!(g.len(), 1);
+    assert!(g[0].video && g[0].copies.len() == 3 && !g[0].copies.iter().any(|c| c.name == "end.mp4"));
+    let r = e.clean(&[e.id("a.mp4")], &[e.id("b.mp4"), e.id("between")]);
+    assert_eq!(r.removed.len(), 1);
+    assert_eq!(r.skipped, [(e.id("between"), Why::Changed)]);
+    assert!(e.root.join("between.mp4").exists());
+}

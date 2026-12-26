@@ -6,9 +6,12 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 
 ### Added
 
+- Videa. Šuplík je najde stejně jako fotky, zařadí je mezi ně podle data a jdou popsat štítky, vyhledat i smazat do Koše. Vlevo přibyla položka Videa.
+- Přehrávání videí přímo v Šuplíku. Když některé přehrát neumí, otevře ho tlačítkem v přehrávači, který máte v počítači.
+- Živé fotky z iPhonu se ukážou jednou a tlačítkem Živá fotka se rozhýbou. Při mazání Šuplík upozorní, že do Koše půjde i jejich krátké video.
 - Duplicitní fotky. Šuplík sám najde fotky, které máte v počítači víckrát a jsou úplně stejné, a na jedno kliknutí přesune přebytečné kopie do Koše. Jedna vždycky zůstane a převezme i štítky ostatních. Kopie na jiném disku nebo v cloudu bývá záloha, proto se ke smazání sama nenavrhne.
-- U otevřené fotky je vidět, jestli ji máte ještě někde jinde.
-- Mapa míst, kde fotky vznikly. Nahoře přepněte z Fotky na Mapa: z dálky uvidíte, kde jste fotili nejvíc, po přiblížení náhledy. Kliknutím na místo ukážete fotky odtud.
+- Duplicity hlídá Šuplík i u videí a u otevřené fotky nebo videa je vidět, jestli je máte ještě někde jinde.
+- Mapa míst, kde fotky vznikly. Nahoře přepněte z Fotky na Mapa: z dálky uvidíte, kde jste fotili nejvíc, po přiblížení náhledy. Kliknutím na místo ukážete fotky a videa odtud.
 - Na mapě platí i vybraný štítek nebo hledání.
 - Zblízka jsou na mapě ulice s názvy. Stahují se z internetu a jejich poskytovatel vidí, jaké místo si prohlížíte. Fotky zůstávají v počítači. Bez internetu funguje mapa bez ulic.
 - Otevřenou fotku si můžete přiblížit: lupou vpravo nahoře, kolečkem myši, dvěma prsty nebo dvojklikem. V malém okénku je vidět, kterou část fotky si právě prohlížíte.
@@ -17,7 +20,7 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 ### Changed
 
 - Na časové ose vpravo je pořád vidět čára, která ukazuje, kde zrovna jste.
-- U fotky je teď napsáno, jestli datum říká, kdy byla vyfocená, nebo jen kdy byl uložen její soubor.
+- U fotky nebo videa je teď napsáno, jestli datum říká, kdy vznikly, nebo jen kdy byl uložen jejich soubor.
 
 ## [1.0.0] - 2026-12-25
 

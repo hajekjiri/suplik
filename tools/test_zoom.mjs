@@ -19,6 +19,10 @@ test('the place under the cursor stays there', () => {
   assert.ok(Math.abs((at.x - n.x) / n.z - (at.x - s.x) / s.z) < 1e-9)
   assert.ok(Math.abs((at.y - n.y) / n.z - (at.y - s.y) / s.z) < 1e-9)
 })
+test('nothing moves past the largest zoom', () => {
+  const s = { z: 10, x: 30, y: -40 }
+  assert.deepEqual(around(s, 14, { x: 200, y: 100 }, 10), s)
+})
 test('the photo cannot be dragged away', () => {
   assert.deepEqual(inside({ z: 2, x: 9999, y: -9999 }, view, wide, 1), { z: 2, x: 450, y: -200 })
   // 400 × 800 at double size is still narrower than the view, so it stays in the middle.

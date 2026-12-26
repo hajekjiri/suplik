@@ -11,10 +11,10 @@ export function turned(v, by) {
 }
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-/** Turns the picture with styles only. A quarter also changes how large it can be. */
-function pose(img, angle) {
-  const box = { w: img.clientWidth, h: img.clientHeight }, pic = { w: img.naturalWidth, h: img.naturalHeight }
-  img.style.transition = still() ? 'none' : ['rotate', 'scale', 'transform'].map(p => p + ' .28s var(--ease)').join()
+/** Turns a photo or a video with styles only. A quarter also changes how large it can be. */
+export function pose(img, angle, glide = true) {
+  const box = { w: img.clientWidth, h: img.clientHeight }, pic = { w: img.naturalWidth ?? img.videoWidth, h: img.naturalHeight ?? img.videoHeight }
+  img.style.transition = !glide || still() ? 'none' : ['rotate', 'scale', 'transform'].map(p => p + ' .28s var(--ease)').join()
   img.style.rotate = `${angle * 90}deg`
   img.style.scale = angle % 2 && pic.w && box.w ? fitted(box, { w: pic.h, h: pic.w }).w / fitted(box, pic).h : 1
 }
@@ -31,13 +31,13 @@ export function turnable({ save, now, begin, version, loaded, failed }) {
   const button = h('button.round', { id: 'turn', 'aria-label': 'Otočit', title: 'Otočit', disabled: true, onclick: () => turn() }, icon('turn'))
 
   function turn() {
-    if (!s || button.disabled) return
-    begin(); spin(1); store(s.id)
+    if (!s || button.disabled || !button.isConnected) return // videos go without the button
+    spin(1); store(s.id)
   }
   async function spin(by) {
     const my = s, n = ++my.n
     my.v = turned(my.v, by); my.angle += by
-    pose(my.img, my.angle); version(my.id, my.v)
+    begin(); pose(my.img, my.angle); version(my.id, my.v)
     await rest(my.img)
     if (s === my && my.n === n) load()
   }

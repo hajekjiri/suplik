@@ -96,6 +96,8 @@ h1, h2, h3, p { margin: 0; text-wrap: balance; }
 .tile.sel .check { opacity: 1; transform: none; background: var(--main); color: var(--main-ink); }
 .tile .strip { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 4px; pointer-events: none; }
 .mini { max-width: 100%; padding: 2px 9px; border-radius: 6px; font-size: 13px; font-weight: 650; background: var(--label); color: var(--label-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 1px 4px #0005; }
+:is(.tile, .shot) .len { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 5px; padding: 3px 9px 3px 7px; border-radius: 12px; background: #000a; color: #fff; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; } .len svg { width: 11px; height: 11px; fill: currentColor; }
+.tile.nostill .pic { background: linear-gradient(150deg, #35594f, #16302a); color: #dcebe4; } .tile.nostill .noimg svg { width: 38px; height: 38px; stroke-width: 1.6; opacity: .85; } .tile.nostill .noimg { padding: 34px 12px; max-width: 100%; font-weight: 600; }
 #empty { display: grid; justify-items: center; gap: 14px; padding: 12vh 20px; text-align: center; color: var(--soft); }
 #empty img { width: 120px; } #empty h3 { color: var(--ink); font-size: 22px; } #empty p { max-width: 44ch; }
 
@@ -138,7 +140,7 @@ h1, h2, h3, p { margin: 0; text-wrap: balance; }
 .mark:not(.one) .pic { box-shadow: 0 2px 5px #0004, 5px 5px 0 -1px #fff, 5px 5px 0 0 #0002, 0 8px 18px #0003; }
 .mark img { position: absolute; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s; } .mark img.ok { opacity: 1; }
 .mark .count { position: absolute; bottom: -13px; left: 50%; transform: translateX(-50%); min-width: 26px; padding: 1px 9px; border-radius: 13px; font-size: 14px; font-weight: 750; line-height: 24px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; background: var(--label); color: var(--label-ink); box-shadow: 0 1px 4px #0005; pointer-events: none; transition: opacity .3s; }
-.mark.one .count { display: none; }
+.mark.one .count { display: none; } .mark .pic i { position: absolute; top: 5px; right: 5px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: #000a; color: #fff; } .mark .pic i svg { width: 11px; height: 11px; fill: currentColor; } .far .mark .pic i { visibility: hidden; }
 .mark:hover, .mark:focus-visible { z-index: 2; } .mark:hover .pic { transform: scale(1.1); } .mark:focus-visible .pic { outline: 4px solid var(--main); outline-offset: 2px; }
 .far .mark .pic { opacity: 0; border-radius: 50%; } .far .mark .count { opacity: 0; }
 .far .mark:hover .pic, .far .mark:focus-visible .pic { opacity: 1; background: #fff3; box-shadow: 0 0 0 1px #0003, 0 4px 16px #0004; } .far .mark img { visibility: hidden; } .far .mark svg { visibility: hidden; }
@@ -210,6 +212,19 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 #loupe .shut { position: absolute; top: 6px; right: 6px; width: 36px; height: 36px; }
 #stage :is(.round, #loupe *):focus-visible { outline-color: #fff; }
 #stage .msg { color: #cfe0d9; text-align: center; padding: 30px; display: grid; justify-items: center; gap: 10px; }
+/* video */
+.player { position: absolute; inset: 0; display: grid; place-items: center; animation: fade .2s; } .player.idle { cursor: none; }
+.player video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; } .player.started video { opacity: 1; background: #0b1311; }
+.bigplay { position: relative; width: 108px; height: 108px; border-radius: 50%; display: grid; place-items: center; background: var(--label); color: var(--label-ink); box-shadow: 0 10px 40px #000a; opacity: 0; transform: scale(.7); pointer-events: none; transition: opacity .2s, transform .3s var(--spring); }
+.bigplay svg { width: 50px; height: 50px; margin-left: 7px; fill: currentColor; } .player.paused:not(.busy) .bigplay { opacity: 1; transform: none; pointer-events: auto; } .player.paused .bigplay:hover { transform: scale(1.08); }
+.player .bar { position: absolute; left: 18px; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-radius: 32px; background: #000b; color: #fff; font-weight: 650; font-variant-numeric: tabular-nums; transition: opacity .3s, transform .3s var(--ease); }
+.player.idle .bar { opacity: 0; transform: translateY(14px); }
+.player .bar button { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 20px; transition: background .2s; } .player .bar button:hover { background: #fff3; } .player .bar :focus-visible { outline-color: var(--label); }
+.player .bar input { flex: 1; min-width: 0; height: 44px; margin: 0; appearance: none; -webkit-appearance: none; background: none; cursor: pointer; border-radius: 8px; }
+.player input::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--label) var(--done, 0%), #fff5 0); } .player input::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -8px; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px #0009; }
+.spin { position: absolute; width: 74px; height: 74px; border-radius: 50%; border: 7px solid #fff3; border-top-color: var(--label); opacity: 0; pointer-events: none; } .player.busy .spin { opacity: 1; transition: opacity .2s .35s; animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+#stage.dim > img { opacity: .22; filter: blur(6px); } #stage .outside { position: relative; z-index: 1; max-width: 460px; border-radius: 22px; background: #000a; font-size: 18px; gap: 18px; } #stage .outside .primary { min-height: 58px; padding: 0 28px; border-radius: 29px; font-size: 18px; }
+#live { position: absolute; z-index: 2; top: 25px; right: 154px; background: #000a; color: #fff; } #live:hover { background: #fff; color: #111; } #live.on { background: var(--label); color: var(--label-ink); } @media (max-width: 900px) { #live { padding: 0 9px; gap: 6px; } }
 #info { background: var(--panel); padding: 22px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 #info h2 { font-size: 21px; } #info h3 { font-size: 15px; color: var(--soft); margin-top: 6px; }
 #info .facts { display: grid; gap: 8px; padding-top: 16px; margin-top: auto; border-top: 1px solid var(--line); font-size: 15px; }
@@ -254,11 +269,12 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 #tourcard h3 { font-size: 20px; } #tourcard div { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
 
 /* dialogs and toasts */
-.preview { display: flex; align-items: center; gap: 10px; margin: 4px 0 16px; } .preview img { width: 92px; height: 92px; object-fit: cover; border-radius: 12px; background: var(--wash); } .preview b { font-size: 20px; color: var(--soft); }
+.preview { display: flex; align-items: center; gap: 10px; margin: 4px 0 16px; } .preview img { width: 92px; height: 92px; object-fit: cover; border-radius: 12px; background: var(--wash); } .preview .noimg { width: 92px; height: 92px; border-radius: 12px; display: grid; place-items: center; background: linear-gradient(150deg, #35594f, #16302a); color: #dcebe4; font-size: 24px; } .preview b { font-size: 20px; color: var(--soft); }
 dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Consolas, monospace; color: var(--soft); user-select: text; -webkit-user-select: text; }
 dialog { width: min(640px, 92vw); max-height: 86vh; overflow-y: auto; padding: 26px; border: 0; border-radius: 24px; background: var(--panel); color: var(--ink); box-shadow: var(--lift); }
 dialog[open] { animation: rise .35s var(--ease); } dialog::backdrop { background: #0a151299; }
 dialog h2 { font-size: 26px; margin-bottom: 12px; } dialog h3 { font-size: 17px; margin: 20px 0 6px; } dialog p { color: var(--soft); margin-bottom: 8px; text-wrap: pretty; }
+dialog .note { display: flex; align-items: center; gap: 12px; padding: 10px 16px; margin-top: 12px; border-radius: 14px; background: var(--hint); color: var(--hint-ink); }
 dialog .foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 dialog .item { display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 14px; margin-bottom: 6px; border-radius: 12px; background: var(--bg); min-height: 48px; } dialog .item > span { flex: 1; overflow-wrap: anywhere; }
 dialog .replay { width: 100%; min-height: 72px; font-size: 19px; border-radius: 18px; margin-bottom: 8px; }

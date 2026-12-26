@@ -1,5 +1,5 @@
 //! Thumbnails: create once, store on disk, then just serve.
-use crate::{db::FileRow, library::{Library, threads}, meta, raw, turn};
+use crate::{db::FileRow, library::{Library, threads}, meta, raw, rules, turn, video};
 use image::{DynamicImage, ImageReader, RgbImage, codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation};
 use rayon::prelude::*;
 use std::fs::File;
@@ -117,6 +117,7 @@ fn original(p: &Path) -> Answer {
     std::fs::read(p).map_or_else(|_| none(), |body| Answer { status: 200, mime, body })
 }
 pub fn make(p: &Path, size: u32) -> Option<Vec<u8>> {
+    if rules::has_video_ext(p) { return video::still(p, size) }
     let ext = p.extension()?.to_str()?.to_ascii_lowercase();
     match &*ext {
         "jpg" | "jpeg" | "jfif" => finish(File::open(p).ok().and_then(|f| fast_jpeg(BufReader::new(f), size)).or_else(|| decode(p))?, size, turn::of_jpeg(p).unwrap_or_else(|| meta::orientation(p))),
@@ -184,7 +185,7 @@ fn fast_jpeg(mut r: impl Read + Seek, size: u32) -> Option<DynamicImage> {
 
 /// macOS reads HEIC directly and fast.
 #[cfg(target_os = "macos")]
-mod system {
+pub(crate) mod system {
     use core_foundation::{base::{CFRelease, CFType, TCFType}, boolean::CFBoolean, data::{CFData, CFDataRef}, dictionary::{CFDictionary, CFDictionaryRef}, number::CFNumber, string::{CFString, CFStringRef}, url::{CFURL, CFURLRef}};
     use std::ffi::c_void;
     #[link(name = "ImageIO", kind = "framework")]
@@ -215,6 +216,14 @@ mod system {
             let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts.as_concrete_TypeRef());
             CFRelease(src);
             if img.is_null() { return None }
+            let out = jpeg(img);
+            CFRelease(img);
+            out
+        }
+    }
+    /// `img` must be a valid CGImage; it stays with the caller.
+    pub unsafe fn jpeg(img: *const c_void) -> Option<Vec<u8>> {
+        unsafe {
             let data = CFDataCreateMutable(std::ptr::null(), 0);
             let dst = CGImageDestinationCreateWithData(data, CFString::new("public.jpeg").as_concrete_TypeRef(), 1, std::ptr::null());
             let mut ok = false;
@@ -223,7 +232,6 @@ mod system {
                 ok = CGImageDestinationFinalize(dst);
                 CFRelease(dst);
             }
-            CFRelease(img);
             let data = CFData::wrap_under_create_rule(data as CFDataRef);
             ok.then(|| data.bytes().to_vec())
         }
@@ -231,7 +239,7 @@ mod system {
 }
 /// Windows fallback: what we cannot do ourselves, Explorer may.
 #[cfg(windows)]
-mod system {
+pub(crate) mod system {
     use image::{DynamicImage, RgbaImage};
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, HBITMAP, ReleaseDC};
@@ -266,7 +274,7 @@ mod system {
     }
 }
 #[cfg(not(any(windows, target_os = "macos")))]
-mod system {
+pub(crate) mod system {
     pub fn init_thread() {}
     pub fn thumbnail(_: &std::path::Path, _: u32) -> Option<Vec<u8>> { None }
 }

@@ -1,5 +1,6 @@
 // Map of the places where photos were taken. From afar it is drawn from bundled data, streets are downloaded when zoomed in.
-import { $, call, foto, h, icon, num, photosN, tile } from './lib.js'
+import { $, call, foto, h, icon, num, tile } from './lib.js'
+import { idsN, isVideo, mediaN } from './video.js'
 import { FROM, createStreets } from './streets.js'
 import { Photos, heat, latToY, lonToX, mod1, readBase, trace, viewBox, xToLon, yToLat } from './geo.js'
 
@@ -17,9 +18,9 @@ const minZoom = () => Math.log2(Math.max(w, hh, 256) / 256)
 // ---------- parts ----------
 const canvas = h('canvas', { 'aria-hidden': 'true' }), ctx = canvas.getContext('2d')
 const marks = h('div', { id: 'marks' })
-const stage = h('div', { id: 'mapview', tabIndex: 0, role: 'group', 'aria-label': 'Mapa fotek. Šipkami ji posunete, klávesami plus a minus přiblížíte a oddálíte, klávesa Home ukáže všechny fotky.' }, canvas, marks)
+const stage = h('div', { id: 'mapview', tabIndex: 0, role: 'group', 'aria-label': 'Mapa fotek a videí. Šipkami ji posunete, klávesami plus a minus přiblížíte a oddálíte, klávesa Home ukáže všechno.' }, canvas, marks)
 const tip = h('div', { id: 'maptip', hidden: true })
-const legend = h('div', { id: 'maplegend' }, h('i'), h('span', 'Kde svítí nejvíc, tam je nejvíc fotek. Kliknutím je ukážete.'))
+const legend = h('div', { id: 'maplegend' }, h('i'), h('span', 'Kde svítí nejvíc, tam je toho nejvíc. Kliknutím to ukážete.'))
 const note = h('div', { id: 'mapnote' }), scale = h('div', { id: 'mapscale', 'aria-hidden': 'true' })
 const fail = h('div', { id: 'mapfail', hidden: true }, 'Ulice se teď nepodařilo načíst')
 const source = id => () => call('map_source', { id })
@@ -34,7 +35,7 @@ const STREET = () => `600 12px ${font}`
 const streets = createStreets({ load: tile, want: tiles => call('streets', { tiles }), changed: () => redraw(), measure: name => { ctx.font = STREET(); return ctx.measureText(name).width } })
 
 // ---------- data ----------
-/** `state`: how many photos match, whether they are still being looked for, and a key that changes with the filter. */
+/** `state`: how many photos and videos match, how many of them are videos, if there are any at all, whether they are still being looked for, and a key that changes with the filter. */
 export function setMap(data, state, handlers) {
   on = handlers
   photos = new Photos(data)
@@ -43,15 +44,16 @@ export function setMap(data, state, handlers) {
   if (!touched && w && photos.n) fit(fitted !== undefined)
   fitted = state.key
   const without = state.total - photos.n
+  const noPlace = state.videos - photos.photos.filter(p => isVideo(p[0])).length, what = state.any ? 'fotky a videa' : 'fotky'
   empty.hidden = photos.n > 0
   legend.hidden = show.hidden = all.hidden = !photos.n
   note.hidden = !photos.n || !without && !state.scanning
-  note.textContent = state.scanning ? 'Ještě zjišťuji, kde fotky vznikly…' : `${photosN(without)} polohu nemá`
+  note.textContent = state.scanning ? `Ještě zjišťuji, kde ${state.any ? 'to vzniklo' : 'fotky vznikly'}…` : `Bez polohy: ${mediaN(without - noPlace, noPlace)}`
   if (!photos.n) empty.replaceChildren(icon('pin'), ...state.scanning && state.total
-    ? [h('h3', 'Zjišťuji, kde fotky vznikly…'), h('p', 'Chvilku to potrvá. Jakmile něco najdu, objeví se to tady.')]
-    : [h('h3', state.total ? 'Tyhle fotky nemají uloženou polohu' : 'Tady zatím žádná fotka není'),
+    ? [h('h3', `Zjišťuji, kde ${what} vznikly…`), h('p', 'Chvilku to potrvá. Jakmile něco najdu, objeví se to tady.')]
+    : [h('h3', state.total ? (state.any ? 'Tady nic nemá uloženou polohu' : 'Tyhle fotky nemají uloženou polohu') : 'Tady zatím nic není'),
       state.total ? h('p', 'Polohu k fotce ukládá hlavně telefon, když ji má zapnutou pro fotoaparát. Fotky z větších fotoaparátů a poslané přes WhatsApp ji většinou nemají.') : null,
-      state.narrowed ? h('button.primary', { onclick: on.all }, 'Ukázat na mapě všechny fotky') : h('button.primary', { onclick: on.grid }, 'Zpět na fotky')].filter(Boolean))
+      state.narrowed ? h('button.primary', { onclick: on.all }, 'Ukázat na mapě všechno') : h('button.primary', { onclick: on.grid }, state.any ? 'Zpět na fotky a videa' : 'Zpět na fotky')].filter(Boolean))
   // Grouping takes milliseconds per level; done ahead between frames, it never slows down zooming.
   clearTimeout(ahead)
   const prepare = level => { if (level > MAX_ZOOM + 2) return; if (!busy) photos.groups(level++); ahead = setTimeout(prepare, busy ? 300 : 5, level) }
@@ -175,9 +177,9 @@ function atRest() {
   // Sharp again after zooming, and centred, so that the next drag has room on all sides.
   const off = plate && Math.max(Math.abs(mod1(plate.cx - cx + .5) - .5) * size() / w, Math.abs(plate.cy - cy) * size() / hh)
   if (!fingers.size && plate && (plate.z !== z || off > .1)) { plate = null; redraw() }
-  const n = photos.inside(box()).length
+  const seen = photos.inside(box()), n = seen.length, clips = seen.filter(i => isVideo(photos.photos[i][0])).length
   show.hidden = !n
-  show.textContent = n === 1 ? 'Ukázat tuto fotku' : `Ukázat tyto fotky (${num(n)})`
+  show.textContent = `Ukázat ${clips && clips < n ? 'tyto fotky a videa' : clips ? (n === 1 ? 'toto video' : 'tato videa') : n === 1 ? 'tuto fotku' : 'tyto fotky'}${n > 1 ? ` (${num(n)})` : ''}`
   zoomIn.disabled = z >= MAX_ZOOM - .01; zoomOut.disabled = z <= minZoom() + .01
   // Metres per pixel shrink towards the poles.
   const metre = 40075017 * Math.cos(yToLat(cy) * Math.PI / 180) / size(), most = metre * 160
@@ -320,7 +322,7 @@ function makeMark() {
   const el = h('button.mark', { type: 'button', onclick: () => open(el.group), onpointerenter: e => { if (e.pointerType === 'mouse') hover(el) }, onpointerleave: () => hover(null), onfocus: () => hover(el), onblur: () => hover(null) }, h('span.pic'), h('span.count'))
   return el
 }
-function describe(g) { const { name, others } = nameOf(g); return (name ? name + (others ? ' a další místa' : '') + ' · ' : '') + photosN(g.n) }
+function describe(g) { const { name, others } = nameOf(g); return (name ? name + (others ? ' a další místa' : '') + ' · ' : '') + (g.label ??= idsN(photos.members(g).map(i => photos.photos[i][0]))) }
 function open(g) {
   tip.hidden = true
   if (g.n === 1) return on.photo(g.id)
@@ -351,12 +353,12 @@ function paintCover(m, id) {
   const d = covers.get(id)
   if (!d || m.v === d.v) return
   m.v = d.v
-  const none = () => m.el.firstChild.replaceChildren(icon(d.offline ? 'cloud' : 'photos')), img = h('img', { alt: '', draggable: false })
+  const none = () => m.el.firstChild.replaceChildren(icon(d.offline ? 'cloud' : d.video ? 'film' : 'photos')), img = h('img', { alt: '', draggable: false })
   let tries = 0
   img.onload = () => img.classList.add('ok')
   img.onerror = () => { if (!img.isConnected) return; if (d.offline || ++tries > 2) none(); else setTimeout(() => { if (img.isConnected) img.src = foto('thumb', id, d.v) + '&r=' + tries }, 400 * tries) }
   img.src = foto('thumb', id, d.v)
-  m.el.firstChild.replaceChildren(img)
+  m.el.firstChild.replaceChildren(img, ...(d.video ? [h('i', icon('play'))] : []))
 }
 
 // ---------- labels ----------
