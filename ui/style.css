@@ -142,6 +142,7 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 #info h2 { font-size: 21px; } #info h3 { font-size: 15px; color: var(--soft); margin-top: 6px; }
 #info .facts { display: grid; gap: 8px; padding-top: 16px; margin-top: auto; border-top: 1px solid var(--line); font-size: 15px; }
 #info .facts div { display: flex; gap: 10px; overflow-wrap: anywhere; } #info .facts svg { color: var(--soft); }
+#info .facts small { display: block; font-size: 14px; color: var(--soft); text-wrap: pretty; }
 #info .facts .plain { justify-content: flex-start; padding: 0 10px; margin-left: -10px; }
 .sticker { position: absolute; z-index: 3; bottom: 12%; padding: 10px 26px; border-radius: 10px; font-size: 30px; font-weight: 750; background: var(--label); color: var(--label-ink); box-shadow: 0 8px 30px #000a; pointer-events: none; animation: stick 1.25s var(--ease) both; }
 @keyframes stick { 0% { transform: translateY(-60px) rotate(9deg) scale(1.9); opacity: 0; } 28% { transform: rotate(-4deg) scale(.95); opacity: 1; } 38%, 78% { transform: rotate(-4deg); opacity: 1; } 100% { transform: translateY(18px) rotate(-4deg) scale(.9); opacity: 0; } }

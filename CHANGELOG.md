@@ -7,6 +7,7 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 ### Changed
 
 - Na časové ose vpravo je pořád vidět čára, která ukazuje, kde zrovna jste.
+- U fotky je teď napsáno, jestli datum říká, kdy byla vyfocená, nebo jen kdy byl uložen její soubor.
 
 ## [1.0.0] - 2026-12-25
 
