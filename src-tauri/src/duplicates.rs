@@ -63,12 +63,16 @@ pub fn place(rules: &Rules, path: &str) -> String {
         // The system shows these under Czech names, on disk they are in English.
         const CZECH: [(&str, &str); 5] = [("downloads", "Stažené"), ("pictures", "Obrázky"), ("desktop", "Plocha"), ("documents", "Dokumenty"), ("movies", "Filmy")];
         if let Some(p) = parts.first_mut() && let Some(c) = CZECH.iter().find(|c| c.0 == p.to_lowercase()) { *p = c.1 }
-        return if parts.is_empty() { "Domovská složka".into() } else { parts.join(" › ") };
+        return if parts.is_empty() { "Domovská složka".into() } else { short(&parts) };
     }
     let mut parts: Vec<String> = dir.split(rules.sep()).filter(|p| !p.is_empty()).map(Into::into).collect();
     if rules.os == Os::Windows && parts.first().is_some_and(|p| p.ends_with(':')) { parts[0] = format!("Disk {}", parts[0]) }
     if rules.os == Os::Mac && parts.len() > 1 && parts[0] == "Volumes" { parts.remove(0); parts[0] = format!("Disk {}", parts[0]) }
-    if parts.is_empty() { "Hlavní složka disku".into() } else { parts.join(" › ") }
+    if parts.is_empty() { "Hlavní složka disku".into() } else { short(&parts.iter().map(|p| &**p).collect::<Vec<_>>()) }
+}
+/// The beginning and the end of a long path say the most.
+fn short(parts: &[&str]) -> String {
+    match parts { [first, _, _, .., a, b] => format!("{first} › … › {a} › {b}"), _ => parts.join(" › ") }
 }
 
 // ---- reading files ----
@@ -123,6 +127,16 @@ fn same_content(a: &Path, b: &Path) -> Io<bool> {
         }
         if x[..n] != y[..n] { return Ok(false) }
     }
+}
+/// One disk can be connected twice under different names and then nothing else gives it away: does a new file next to one show up next to the other?
+/// `None` if nothing can be written there, and then nothing could be deleted either.
+pub fn same_folder(a: &Path, b: &Path) -> Option<bool> {
+    let name = format!(".suplik-{}-{}", std::process::id(), std::time::UNIX_EPOCH.elapsed().ok()?.as_nanos());
+    let probe = a.parent()?.join(&name);
+    File::create_new(&probe).ok()?;
+    let same = b.parent()?.join(&name).exists();
+    let _ = std::fs::remove_file(&probe);
+    Some(same)
 }
 /// Reading for hashes steps aside for everything else the disk is asked for.
 fn step_aside() {
@@ -265,7 +279,7 @@ impl Library {
     /// Does everything at once, without waiting for the background.
     pub fn find_copies(&self) -> Result<()> {
         let mut tried = HashSet::new();
-        while self.hash_some(Duration::from_secs(60), &mut tried)? {}
+        while !self.is_closed() && self.hash_some(Duration::from_secs(60), &mut tried)? {}
         self.regroup().map(|_| ())
     }
     /// Reads files for about the given time; returns whether there is more to do.
@@ -367,7 +381,7 @@ impl Library {
                         let away = p.look.file.disk != p.keep_look.file.disk;
                         if batch.is_empty() { since = Instant::now() }
                         batch.push(p);
-                        // One disk can be connected twice under different names and we could not tell, so there go one by one.
+                        // Between disks one by one, in case they are one disk after all.
                         if away || batch.len() >= BATCH || since.elapsed() > Duration::from_secs(2) { self.delete(std::mem::take(&mut batch), &mut out, &how)? }
                     }
                     Err(why) => out.skipped.push((*id, why)),
@@ -391,7 +405,7 @@ impl Library {
         for (keep, keep_path, keep_look) in keep {
             if keep_look.offline || go.contains(&keep_look.file) { continue }
             let one = keep_look.file == look.file || std::fs::canonicalize(&path).ok().zip(std::fs::canonicalize(&keep_path).ok()).is_none_or(|(a, b)| a == b);
-            if one { why = Why::Same; continue }
+            if one || keep_look.file.disk != look.file.disk && same_folder(&path, &keep_path) != Some(false) { why = Why::Same; continue }
             match keep_look.size == look.size && same_content(&path, &keep_path).map_err(|_| Why::Unreadable)? {
                 true => return Ok(Pair { drop: id, path, look, keep, keep_path, keep_look }),
                 false => why = Why::Changed,

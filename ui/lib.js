@@ -10,6 +10,7 @@ const base = !core ? '/foto' : navigator.userAgent.includes('Windows') ? 'http:/
 export const foto = (kind, id, v) => `${base}/${kind}/${id}?v=${v}`
 
 const ICONS = {
+  copies: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>', broom: '<path d="M20 4l-8 8M9 10l5 5M9 10c-3 0-5 2-6 8l3 2 6 1c2-2 3-4 2-6M7 20l2-3"/>', down: '<path d="m5 9 7 7 7-7"/>', up: '<path d="m5 15 7-7 7 7"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>', folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.4c-.7.3-1 .8-1 1.6M12 17h.01"/>', small: '<rect x="8" y="8" width="8" height="8" rx="2"/>', big: '<rect x="4" y="4" width="16" height="16" rx="3"/>',
   tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><path d="M8 8h.01"/>', check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', plus: '<path d="M12 5v14M5 12h14"/>',

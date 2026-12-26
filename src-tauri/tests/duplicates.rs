@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use suplik::{db::Filter, duplicates::{Candidate, Cleaned, Group, Kind, Plan, Why, place, suggest}, library::Library, rules::{Os, Rules}};
+use suplik::{db::Filter, duplicates::{Candidate, Cleaned, Group, Kind, Plan, Why, place, same_folder, suggest}, library::Library, rules::{Os, Rules}};
 
 struct Env { _tmp: tempfile::TempDir, root: PathBuf, bin: PathBuf, data: PathBuf, lib: Arc<Library> }
 fn env() -> Env {
@@ -163,6 +163,8 @@ fn two_paths_to_one_file_are_not_duplicates() {
         let r = e.lib.clean(&[Plan { keep: ids.iter().copied().filter(|k| k != id).collect(), drop: vec![ids[i]] }], untouched).unwrap();
         assert_eq!(r.skipped, [(*id, Why::Same)]);
     }
+    assert_eq!(same_folder(&e.root.join("link.jpg"), &alias.join("other.jpg")), Some(true));
+    assert_eq!(same_folder(&a, &e.root.join("link.jpg")), Some(false));
     // A real copy next to them is a duplicate and shows up once.
     e.put("b.jpg", 1);
     e.look();
@@ -268,7 +270,7 @@ fn which_copy_stays() {
 #[test]
 fn places_in_words() {
     let w = Rules::new(Os::Windows, "C:\\Users\\Jana");
-    for (p, text) in [("C:\\Users\\Jana\\Downloads\\a.jpg", "Stažené"), ("C:\\Users\\Jana\\Pictures\\Svatba\\a.jpg", "Obrázky › Svatba"), ("C:\\Users\\Jana\\a.jpg", "Domovská složka"), ("E:\\a.jpg", "Disk E:"), ("E:\\Záloha\\1\\a.jpg", "Disk E: › Záloha › 1"), ("\\\\nas\\foto\\a.jpg", "nas › foto")] { assert_eq!(place(&w, p), text) }
+    for (p, text) in [("C:\\Users\\Jana\\Downloads\\a.jpg", "Stažené"), ("C:\\Users\\Jana\\Pictures\\Svatba\\a.jpg", "Obrázky › Svatba"), ("C:\\Users\\Jana\\a.jpg", "Domovská složka"), ("D:\\1\\2\\3\\4\\a.jpg", "Disk D: › … › 3 › 4"), ("D:\\1\\2\\3\\a.jpg", "Disk D: › 1 › 2 › 3"), ("E:\\a.jpg", "Disk E:"), ("E:\\Záloha\\1\\a.jpg", "Disk E: › Záloha › 1"), ("\\\\nas\\foto\\a.jpg", "nas › foto")] { assert_eq!(place(&w, p), text) }
     let m = Rules::new(Os::Mac, "/Users/jana");
     for (p, text) in [("/Users/jana/Desktop/x/a.jpg", "Plocha › x"), ("/Volumes/FLASHKA/a.jpg", "Disk FLASHKA"), ("/Volumes/FLASHKA/Léto/a.jpg", "Disk FLASHKA › Léto"), ("/Users/janata/a.jpg", "Users › janata"), ("/a.jpg", "Hlavní složka disku")] { assert_eq!(place(&m, p), text) }
 }

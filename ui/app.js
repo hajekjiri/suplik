@@ -1,12 +1,13 @@
 import { $, call, closeDialog, fold, foto, h, icon, monthName, num, openDialog, photosN, plural, toast } from './lib.js'
 import { startGuide, startTour } from './guide.js'
 import * as update from './update.js'
+import { copiesNote, drawDuplicates, focusDuplicate, showDuplicates } from './duplicates.js'
 
 const KINDS = [['folder', 'Podle složek'], ['pin', 'Podle místa'], ['calendar', 'Podle data']]
 const KIND_ICON = ['folder', 'pin', 'calendar']
 const cmdKey = e => e.metaKey || e.ctrlKey
 let state, items = [], rows = [], cols = 1, cell = 200, rev = 0, last = 0
-let filter = { tags: [], suggestion: '', untagged: false, text: '' }
+let filter = { tags: [], suggestion: '', untagged: false, text: '', duplicates: false }
 const selected = new Set()
 let anchor = -1, focusAt = -1
 let details = new Map(), tiles = new Map(), waiting = new Set()
@@ -22,12 +23,13 @@ function refresh() {
   running = (async () => {
     do {
       again = false
-      const [s, l] = await Promise.all([call('state'), call('list', { filter })])
+      const [s, l] = await Promise.all([call('state'), filter.duplicates ? [] : call('list', { filter })])
       state = s; items = l; last = Date.now()
       if (filter.tags.some(t => !s.overview.tags.some(x => x.id === t))) { filter.tags = []; again = true; continue }
       const alive = new Set(l.map(r => r[0]))
       for (const id of selected) if (!alive.has(id)) selected.delete(id)
       details = new Map(); waiting = new Set()
+      await showDuplicates(filter.duplicates, s.copies, refresh)
       layout(); drawSide(); drawHeading(); drawSelection()
     } while (again)
   })().finally(() => { running = null })
@@ -44,7 +46,7 @@ async function poll() {
   setTimeout(poll, 600)
 }
 function setFilter(f) {
-  filter = { tags: [], suggestion: '', untagged: false, text: '', ...f }
+  filter = { tags: [], suggestion: '', untagged: false, text: '', duplicates: false, ...f }
   if (!filter.text) $('search').value = ''
   selected.clear(); anchor = focusAt = -1
   $('scroller').scrollTop = 0
@@ -57,11 +59,12 @@ function drawer(cls, ic, name, n, on, click) {
 }
 function drawSide() {
   const o = state.overview, top = $('side').scrollTop
-  const none = !filter.tags.length && !filter.suggestion && !filter.untagged
+  const none = !filter.tags.length && !filter.suggestion && !filter.untagged && !filter.duplicates
   const kids = [
     ...updateCard(),
     drawer('', 'photos', 'Všechny fotky', o.total, none && !filter.text, () => setFilter({})),
     drawer('', 'empty', 'Bez štítku', o.untagged, filter.untagged, () => setFilter({ untagged: true })),
+    ...duplicatesDrawer(),
     h('h2', 'Štítky')
   ]
   if (!o.tags.length) kids.push(h('p', 'Zatím žádné nemáte. Otevřete fotku a napište k ní první, nebo potvrďte některý návrh níže.'))
@@ -79,6 +82,14 @@ function drawSide() {
   })
   $('side').replaceChildren(...kids)
   $('side').scrollTop = top
+}
+
+function duplicatesDrawer() {
+  const { photos, groups } = state.copies
+  if (!groups && !filter.duplicates) return []
+  const d = drawer('', 'copies', 'Duplicitní fotky', photos, filter.duplicates, () => setFilter({ duplicates: true }))
+  if (!photos) d.lastChild.textContent = '' // only backups or copies left on purpose: nothing to nag about
+  return [d]
 }
 
 // ---------- new versions ----------
@@ -131,6 +142,7 @@ async function checkNow(e) {
 // ---------- heading ----------
 const allIds = () => items.map(r => r[0])
 function drawHeading() {
+  if (filter.duplicates) { $('empty').hidden = true; return drawDuplicates(state.copies.busy) }
   const o = state.overview, kids = []
   const count = h('span.count', photosN(items.length))
   if (filter.suggestion) {
@@ -339,9 +351,9 @@ function openViewer(i) {
   })
   const hintTitle = h('h3', 'Hodí se některý?'), tagTitle = h('h3', 'Tato fotka má štítky'), quickTitle = h('h3', 'Naposledy použité')
   panel.after = s => { tagTitle.textContent = s.tags.length ? 'Tato fotka má štítky' : 'Tato fotka zatím nemá štítek'; hintTitle.hidden = !s.suggestions.length; quickTitle.hidden = panel.quick.hidden }
-  const facts = h('div.facts')
-  info.append(h('h2', 'Štítky'), panel.form, tagTitle, panel.tags, hintTitle, panel.hints, quickTitle, panel.quick, facts)
-  viewer = { ids, at: i, panel, stage, facts }
+  const facts = h('div.facts'), twin = h('div')
+  info.append(h('h2', 'Štítky'), panel.form, tagTitle, panel.tags, hintTitle, panel.hints, quickTitle, panel.quick, twin, facts)
+  viewer = { ids, at: i, panel, stage, facts, twin }
   transition(tile?.firstChild, () => {
     $('viewer').replaceChildren(stage, info); $('viewer').hidden = false; document.body.classList.add('viewing')
     showPhoto(tile && !document.hidden)
@@ -358,6 +370,7 @@ async function showPhoto(morph) {
   panel.update()
   const d = known ?? (await call('details', { ids: [id] }))[0]
   if (!viewer || viewerPhoto() !== id) return
+  drawTwin(id)
   if (!d) { stage.append(h('div.msg', 'Tahle fotka už v počítači není.')); return }
   const load = () => {
     const img = h('img', { alt: d.name, src: foto('full', id, d.v) })
@@ -371,6 +384,10 @@ async function showPhoto(morph) {
     h('button.plain', { onclick: () => hideFolder(d) }, icon('hide'), 'Nezobrazovat tuto složku'),
     h('button.plain.danger', { onclick: () => askTrash([id]) }, icon('trash'), 'Smazat fotku'))
   for (const n of [at + 1, at - 1]) { const nd = details.get(ids[n]); if (nd && !nd.offline) new Image().src = foto('full', nd.id, nd.v) }
+}
+async function drawTwin(id) {
+  const note = await copiesNote(id, key => { closeViewer(); focusDuplicate(key); setFilter({ duplicates: true }) }).catch(() => null)
+  if (viewer && viewerPhoto() === id) viewer.twin.replaceChildren(...note ? [note] : [])
 }
 function move(by) {
   const to = viewer.at + by
@@ -530,6 +547,7 @@ function help() {
     h('button.second.replay', { onclick: () => { closeDialog(); setFilter({}).then(startTour) } }, icon('search'), 'Ukázat, kde co je'),
     q('Jak přidám štítek?', 'Klikněte na fotku, vpravo napište slovo a stiskněte Přidat.', 'Když chcete popsat víc fotek najednou, najeďte na ně a klikněte na kolečko v rohu. Dole se objeví lišta, kde štítek přidáte všem.', 'Celou řadu fotek označíte rychle: označte první, podržte Shift a klikněte na poslední.'),
     q('Jak smažu fotku?', 'Otevřete ji a vpravo dole klikněte na Smazat fotku. Víc fotek najednou nejdřív označte a pak klikněte na Smazat v dolní liště.', 'Fotky se přesunou do Koše v počítači. Když je z něj obnovíte, vrátí se do Šuplíku i se štítky.'),
+    q('Co jsou duplicitní fotky?', 'Fotky, které máte v počítači víckrát a jsou úplně stejné. Najdu je sám a ukážu je vlevo pod položkou Duplicitní fotky.', 'U každé vyberu, která kopie zůstane, a ostatní jedním tlačítkem přesunete do Koše. Jedna zůstane vždycky a převezme i jejich štítky.', 'Kopie na jiném disku bývá záloha, proto ji ke smazání nenabízím.'),
     q('Jak se dostanu ke starým fotkám?', 'Vpravo je časová osa s roky. Klikněte na rok nebo po ní táhněte myší.'),
     q('Co jsou čárkované návrhy?', 'Štítky, které by se mohly hodit: název složky, místo a měsíc pořízení. Dokud návrh nepotvrdíte, nic se nepřidá.'),
     q('Stane se něco s mými fotkami?', 'Bez vás ne. Šuplík je neupravuje ani nikam neposílá a do Koše dá jen to, co sami smažete. Štítky si ukládá zvlášť, takže je v jiných programech neuvidíte.'),

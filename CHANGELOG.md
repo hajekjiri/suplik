@@ -4,6 +4,11 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- Duplicitní fotky. Šuplík sám najde fotky, které máte v počítači víckrát a jsou úplně stejné, a na jedno kliknutí přesune přebytečné kopie do Koše. Jedna vždycky zůstane a převezme i štítky ostatních.
+- U otevřené fotky je vidět, jestli ji máte ještě někde jinde.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added
