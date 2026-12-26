@@ -119,7 +119,7 @@ function ask(p) {
   const one = p.n === 1
   openDialog(h('h2', `Dát do Koše ${one ? 'jednu kopii' : copiesN(p.n)}?`),
     h('div.preview', p.first.map(g => h('img', { alt: '', src: foto('thumb', g.copies[0].id, g.copies[0].v) })), p.photos > 5 && h('b', `+${num(p.photos - 5)}`)),
-    h('p', p.photos === 1 ? 'Fotka vám zůstane, zmizí jen to, co je navíc.' : `Všech ${num(p.photos)} fotek vám zůstane, zmizí jen to, co je navíc.`, p.tagged && ' Štítky ze smazaných kopií převezme ta, která zůstane.'),
+    h('p', 'O žádnou fotku nepřijdete, zmizí jen to, co je navíc.', p.tagged && ' Štítky ze smazaných kopií převezme ta, která zůstane.'),
     p.cloud.length > 0 && h('p.warn', icon('cloud'), h('span', h('b', p.cloud.length === p.n ? (one ? 'Kopie je v cloudu' : 'Kopie jsou v cloudu') : `V cloudu: ${copiesN(p.cloud.length)}`), ` (${[...new Set(p.cloud)].join(', ')}). Zmizí i odtamtud a z vašich ostatních zařízení.`)),
     h('p', `${one ? 'Kopie zabírá' : 'Kopie zabírají'} ${bytes(p.size)}. Místo se uvolní, až vysypete Koš. Do té doby ${one ? 'ji' : 'je'} z něj můžete vrátit.`),
     h('div.foot', h('button.second', { onclick: closeDialog, autofocus: true }, 'Zpět'), h('button.primary', { onclick: guard(() => clean(p.groups)) }, icon('broom'), one ? 'Dát do Koše' : 'Pročistit')))

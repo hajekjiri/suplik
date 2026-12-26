@@ -79,7 +79,7 @@ const SCREENS = {
       if (progress.finished && !progress.scanning) {
         wait.style.visibility = 'hidden'
         title.textContent = progress.found ? 'Mám je!' : 'Zatím jsem žádné fotky nenašel'
-        text.textContent = progress.found ? `V šuplíku je ${photosN(progress.found)}.` : 'Později můžete přidat jinou složku tlačítkem Složky nahoře.'
+        text.textContent = progress.found ? `V šuplíku ${progress.found > 1 && progress.found < 5 ? 'jsou' : 'je'} ${photosN(progress.found)}.` : 'Později můžete přidat jinou složku tlačítkem Složky nahoře.'
       }
     }, 650)
     stop = () => clearInterval(timer)

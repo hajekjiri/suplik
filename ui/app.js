@@ -377,9 +377,10 @@ async function showPhoto(morph) {
     img.decode().then(() => { if (viewer && viewerPhoto() === id) thumb.replaceWith(img) }).catch(() => { if (viewer && viewerPhoto() === id && !known) stage.append(h('div.msg', icon('photos'), 'Tenhle druh fotky tu neumím zobrazit.')) })
   }
   if (d.offline) { thumb.remove(); stage.append(h('div.msg', icon('cloud'), h('p', 'Fotka je uložená jen v cloudu. Zobrazení ji stáhne do počítače.'), h('button.primary', { onclick: e => { e.target.closest('.msg').remove(); stage.prepend(thumb); load() } }, 'Zobrazit'))) } else load()
-  const date = new Date(d.sort * 1000).toLocaleDateString('cs', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+  const date = new Date(d.sort * 1000).toLocaleDateString('cs', { day: 'numeric', month: 'long', year: 'numeric', timeZone: d.taken ? 'UTC' : undefined }) // photos carry local time, files an exact moment
   facts.replaceChildren(
-    h('div', icon('calendar'), d.taken ? date : `${date} (podle souboru)`), d.place && h('div', icon('pin'), d.place), h('div', icon('photos'), d.name),
+    h('div', icon('calendar'), d.taken ? `Vyfoceno ${date}` : h('span', `Soubor uložen ${date}`, h('small', d.offline ? 'Až bude fotka stažená v počítači, podívám se, kdy byla vyfocená.' : 'Ve fotce jsem nenašel, kdy byla vyfocená.'))),
+    d.place && h('div', icon('pin'), d.place), h('div', icon('photos'), d.name),
     h('button.plain', { title: d.path, onclick: guard(() => call('reveal', { id })) }, icon('folder'), 'Ukázat ve složce'),
     h('button.plain', { onclick: () => hideFolder(d) }, icon('hide'), 'Nezobrazovat tuto složku'),
     h('button.plain.danger', { onclick: () => askTrash([id]) }, icon('trash'), 'Smazat fotku'))
