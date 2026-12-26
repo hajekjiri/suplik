@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { latToY, lonToX } from '../ui/geo.js'
 import { anchors, cover, decode, sourceOf } from '../ui/tiles.js'
-import { createStreets, read } from '../ui/streets.js'
+import { FROM, createStreets, read } from '../ui/streets.js'
 
 // A tiny encoder, enough to make tiles for the tests.
 const num = n => { const o = []; do { o.push(n % 128 + (n > 127 ? 128 : 0)); n = Math.floor(n / 128) } while (n); return o }
@@ -24,7 +24,7 @@ const tile = (...layers) => new Uint8Array(layers.flat())
 const size = z => 256 * 2 ** z
 
 test('squares cover the whole view and nothing outside it', () => {
-  for (const [w, h] of [[960, 640], [2560, 1300], [5120, 2700], [300, 200]]) for (const z of [10, 10.49, 10.5, 13.7, 19]) for (const [lon, lat] of [[14.4, 50.1], [180, -17], [-179.99, 66], [0, 85], [20, -85]]) {
+  for (const [w, h] of [[960, 640], [2560, 1300], [5120, 2700], [300, 200]]) for (const z of [FROM, 6.5, 7.49, 10, 10.49, 10.5, 13.7, 19]) for (const [lon, lat] of [[14.4, 50.1], [180, -17], [-179.99, 66], [0, 85], [20, -85]]) {
     const half = h / 2 / size(z), cx = lonToX(lon) % 1, cy = Math.max(half, Math.min(1 - half, latToY(lat))), squares = cover(cx, cy, z, w, h), n = 2 ** squares[0].z
     for (const s of squares) {
       assert.ok(s.x >= 0 && s.x < n && s.y >= 0 && s.y < n && Number.isInteger(s.x) && Number.isInteger(s.shift))
@@ -55,13 +55,22 @@ test('reads lines, areas and names', () => {
     layer('transportation', [[2, [[0, 2048], [4096, 2048]], { class: 'primary' }], [2, [[0, 0], [5, 5]], { class: 'ferry' }]]),
     layer('transportation_name', [[2, [[0, 2048], [4096, 2048]], { class: 'primary', name: 'Dlouhá' }]]),
     layer('place', [[1, [[2048, 1024]], { class: 'city', name: 'Wien', 'name:cs': 'Vídeň', rank: 1 }], [1, [[4200, 10]], { class: 'town', name: 'Next door' }], [1, [[9, 9]], { class: 'town', name: '東京', name_int: 'Tokyo' }]]),
-    layer('unknown', [[1, [[1, 1]], { class: 'x' }]])), [1, 1, 0])
+    layer('unknown', [[1, [[1, 1]], { class: 'x' }]])), [1, 1, 0], false)
   assert.deepEqual(Object.keys(t.groups).sort(), ['primary', 'water'])
   assert.deepEqual(t.groups.water[0].xs, [.5, 1, 1, .5])
   assert.deepEqual(t.groups.primary[0].ys, [.25, .25])
   assert.deepEqual(t.names.map(n => n.name), ['Dlouhá'])
   assert.deepEqual(t.places.map(p => [p.name, p.x, p.y]), [['Vídeň', .75, .125], ['Tokyo', .5 + 9 / 8192, 9 / 8192]])
   assert.deepEqual(read(new Uint8Array(), [1, 0, 0]).groups, {})
+})
+test('from afar only main roads are read, mended and without scraps', () => {
+  const road = (...points) => [2, points, { class: 'trunk' }]
+  const t = read(tile(
+    layer('water', [[3, [[0, 0], [4096, 0], [4096, 4096]], { class: 'lake' }]]),
+    layer('transportation', [road([1000, 1000], [1300, 1000]), road([1340, 1000], [1700, 1000]), road([2000, 2000], [2100, 2000]), road([4000, 3000], [4100, 3000]), [2, [[0, 0], [4000, 9]], { class: 'primary' }]])), [5, 3, 4])
+  assert.deepEqual(Object.keys(t.groups), ['trunk'])
+  const xs = t.groups.trunk.map(l => l.xs.map(x => Math.round((x * 32 - 3) * 4096)))
+  assert.deepEqual(xs, [[1000, 1300], [1340, 1700], [4000, 4100], [1300, 1340]]) // two pieces, one leading to the next tile, and the mended gap
 })
 test('a damaged tile is an error, not an endless loop', () => {
   const good = tile(layer('water', [[3, [[0, 0], [4096, 0], [4096, 4096]], { class: 'lake' }]]))
@@ -81,7 +90,7 @@ test('asks only for tiles in view and does not repeat failures', async () => {
   let answer = async () => { throw 'OFFLINE' }
   const s = createStreets({ load: t => { log.push(t.join('/')); return answer(t) }, want: async t => { log.push('want ' + t.length) }, changed() {}, measure: () => 50 })
   const wait = () => new Promise(r => setTimeout(r))
-  assert.equal(s.rest(.54, .34, 9.9, 900, 600).failed, false)
+  assert.equal(s.rest(.54, .34, FROM - .01, 900, 600).failed, false)
   assert.deepEqual(log, []) // nothing from afar
   s.rest(.54, .34, 12, 900, 600); await wait()
   const asked = log.length
@@ -94,6 +103,6 @@ test('asks only for tiles in view and does not repeat failures', async () => {
   answer = async () => new ArrayBuffer(0)
   assert.equal(s.rest(.1, .34, 12, 900, 600).failed, false); await wait()
   assert.ok(log.length > before) // what was dropped can be asked for again
-  s.rest(.1, .34, 5, 900, 600)
+  s.rest(.1, .34, FROM - 1, 900, 600)
   assert.equal(log.at(-1), 'want 0')
 })

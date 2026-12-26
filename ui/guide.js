@@ -23,7 +23,7 @@ const photo = (i, css) => h('div.photo', { css }, picture(i))
 
 let step, replay, stop, onDone
 export async function startGuide(done, isReplay) {
-  replay = isReplay; onDone = done
+  replay = isReplay; onDone = done; own = [] // since the last time a photo may have been turned or deleted
   await loadOwn().catch(() => {})
   $('guide').hidden = false
   show(replay ? ['hello', 'tags', 'end'] : ['hello', 'where', 'finding', 'tags', 'end'], 0)

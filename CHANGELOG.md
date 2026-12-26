@@ -11,10 +11,11 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 - Živé fotky z iPhonu se ukážou jednou a tlačítkem Živá fotka se rozhýbou. Při mazání Šuplík upozorní, že do Koše půjde i jejich krátké video.
 - Duplicitní fotky. Šuplík sám najde fotky, které máte v počítači víckrát a jsou úplně stejné, a na jedno kliknutí přesune přebytečné kopie do Koše. Jedna vždycky zůstane a převezme i štítky ostatních. Kopie na jiném disku nebo v cloudu bývá záloha, proto se ke smazání sama nenavrhne.
 - Duplicity hlídá Šuplík i u videí a u otevřené fotky nebo videa je vidět, jestli je máte ještě někde jinde.
-- Mapa míst, kde fotky vznikly. Nahoře přepněte z Fotky na Mapa: z dálky uvidíte, kde jste fotili nejvíc, po přiblížení náhledy. Kliknutím na místo ukážete fotky a videa odtud.
+- Mapa míst, kde fotky vznikly. Nahoře přepněte z Fotky na Mapa: z dálky barvy ukazují, kde je kolik fotek, po přiblížení uvidíte náhledy. Kliknutím na místo ukážete fotky a videa odtud.
 - Na mapě platí i vybraný štítek nebo hledání.
-- Zblízka jsou na mapě ulice s názvy. Stahují se z internetu a jejich poskytovatel vidí, jaké místo si prohlížíte. Fotky zůstávají v počítači. Bez internetu funguje mapa bez ulic.
+- Po přiblížení přibudou na mapě dálnice, pak další silnice a nakonec ulice s názvy. Tahle podrobnější mapa se stahuje z internetu, jakmile je vidět jen několik zemí nebo menší kus světa, a její poskytovatel vidí, jaké místo si prohlížíte. Fotky zůstávají v počítači. Bez internetu zůstane jednodušší mapa.
 - Otevřenou fotku si můžete přiblížit: lupou vpravo nahoře, kolečkem myši, dvěma prsty nebo dvojklikem. V malém okénku je vidět, kterou část fotky si právě prohlížíte.
+- Otevřenou fotku můžete otočit tlačítkem vpravo nahoře nebo klávesou R. Hned se to uloží a otočená je pak v celém Šuplíku. Soubor s fotkou se nezmění.
 
 ### Changed
 

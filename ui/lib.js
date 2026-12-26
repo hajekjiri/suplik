@@ -14,7 +14,8 @@ export async function tile(at) {
   return r.arrayBuffer()
 }
 const base = !core ? '/foto' : navigator.userAgent.includes('Windows') ? 'http://foto.localhost' : 'foto://localhost'
-export const foto = (kind, id, v) => `${base}/${kind}/${id}?v=${v}`
+/** The third part of the version says by how many quarters the photo is turned. */
+export const foto = (kind, id, v) => `${base}/${kind}/${id}/${v.split('-')[2] ?? 0}?v=${v}`
 /** On Linux the player cannot use our own protocol, so the core tells it (a promise) where the file is. */
 export const video = id => core && /Linux/.test(navigator.userAgent) ? call('video_address', { id }) : `${base}/play/${id}`
 
@@ -23,7 +24,7 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>', folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.4c-.7.3-1 .8-1 1.6M12 17h.01"/>', small: '<rect x="8" y="8" width="8" height="8" rx="2"/>', big: '<rect x="4" y="4" width="16" height="16" rx="3"/>',
   tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><path d="M8 8h.01"/>', check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', plus: '<path d="M12 5v14M5 12h14"/>',
-  lens: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M11 8v6M8 11h6"/>', left: '<path d="m15 5-7 7 7 7"/>', right: '<path d="m9 5 7 7-7 7"/>', back: '<path d="M20 12H4M10 6l-6 6 6 6"/>', photos: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-5 4 4 3-3 5 5"/>',
+  turn: '<path d="M20 4v5h-5"/><path d="M19.400 9A8 8 0 1 0 20 13"/>', lens: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M11 8v6M8 11h6"/>', left: '<path d="m15 5-7 7 7 7"/>', right: '<path d="m9 5 7 7-7 7"/>', back: '<path d="M20 12H4M10 6l-6 6 6 6"/>', photos: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-5 4 4 3-3 5 5"/>',
   calendar: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>', pin: '<path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.800 7 11 7 11z"/><circle cx="12" cy="10" r="2.500"/>',
   cloud: '<path d="M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z"/>', shield: '<path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6z"/><path d="m9 12 2 2 4-4"/>',
   film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M16 5v14M3 9.500h5M3 14.500h5M16 9.500h5M16 14.500h5"/>', pause: '<path d="M8 5v14M16 5v14"/>', open: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',

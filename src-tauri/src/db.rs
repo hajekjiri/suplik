@@ -32,6 +32,8 @@ CREATE INDEX IF NOT EXISTS videos_stem ON videos(stem);
 ";
 /// Added after 1.0.0. `gps` says the position was already looked for, so photos without one are not read again and again.
 const POSITION: &str = "ALTER TABLE photos ADD COLUMN lat REAL; ALTER TABLE photos ADD COLUMN lon REAL; ALTER TABLE photos ADD COLUMN gps INTEGER NOT NULL DEFAULT 0;";
+/// Also after 1.0.0: quarters clockwise by which the user turned the photo. Like tags it belongs to the photo, not to the file.
+const TURN: &str = "ALTER TABLE photos ADD COLUMN turn INTEGER NOT NULL DEFAULT 0;";
 /// A suggestion the user has neither accepted nor dismissed yet.
 const OPEN: &str = "NOT EXISTS(SELECT 1 FROM photo_tags x JOIN tags t ON t.id=x.tag_id WHERE x.photo_id=s.photo_id AND t.key=s.key)
   AND NOT EXISTS(SELECT 1 FROM dismissed d WHERE d.photo_id=s.photo_id AND d.key=s.key)";
@@ -72,12 +74,17 @@ pub struct Overview { total: i64, videos: i64, untagged: i64, tags: Vec<Named>, 
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Done { pub n: usize, pub name: String }
 
-enum Undo { Tagged(i64, Vec<i64>), Untagged(i64, Vec<i64>), Dismissed(String, Vec<i64>) }
+enum Undo { Tagged(i64, Vec<i64>), Untagged(i64, Vec<i64>), Dismissed(String, Vec<i64>), Turned(i64, i64) }
 
 pub struct Db { pub(crate) con: Connection, rules: Rules, undo: Vec<Undo> }
 
 fn ids_json(ids: &[i64]) -> String { serde_json::to_string(ids).unwrap() }
-pub(crate) fn version(size: i64, mtime: i64) -> String { format!("{mtime:x}-{size:x}") }
+fn version(size: i64, mtime: i64) -> String { format!("{mtime:x}-{size:x}") }
+/// Version for the window; the third part says how the photo is turned.
+pub(crate) fn turned_version(size: i64, mtime: i64, turn: i64) -> String {
+    let v = version(size, mtime);
+    if turn == 0 { v } else { format!("{v}-{turn}") }
+}
 fn gone(p: &str) -> bool { std::fs::symlink_metadata(p).is_err_and(|e| is_gone(&e)) }
 pub fn is_gone(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
@@ -97,7 +104,9 @@ impl Db {
         con.execute_batch(SCHEMA)?;
         con.execute_batch(crate::duplicates::SCHEMA)?;
         let tx = con.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !tx.prepare("SELECT 1 FROM pragma_table_info('photos') WHERE name='gps'")?.exists([])? { tx.execute_batch(POSITION)? }
+        for (column, add) in [("gps", POSITION), ("turn", TURN)] {
+            if !tx.prepare("SELECT 1 FROM pragma_table_info('photos') WHERE name=?")?.exists([column])? { tx.execute_batch(add)? }
+        }
         tx.commit()?;
         con.set_prepared_statement_cache_capacity(64);
         Ok(Self { con, rules, undo: vec![] })
@@ -294,8 +303,8 @@ impl Db {
         ids.iter().filter_map(|id| self.detail(*id).optional().transpose()).collect()
     }
     fn detail(&self, id: i64) -> Result<Detail> {
-        let mut d = self.con.prepare_cached("SELECT name,path,size,mtime,taken,sort,place,offline FROM photos WHERE id=?")?.query_row([id], |r| Ok(Detail {
-            id, name: r.get(0)?, path: r.get(1)?, size: r.get(2)?, v: version(r.get(2)?, r.get(3)?), taken: r.get(4)?, sort: r.get(5)?, place: r.get(6)?, offline: r.get(7)?, tags: vec![], suggestions: vec![], video: None, live: None,
+        let mut d = self.con.prepare_cached("SELECT name,path,size,mtime,taken,sort,place,offline,turn FROM photos WHERE id=?")?.query_row([id], |r| Ok(Detail {
+            id, name: r.get(0)?, path: r.get(1)?, size: r.get(2)?, v: turned_version(r.get(2)?, r.get(3)?, r.get(8)?), taken: r.get(4)?, sort: r.get(5)?, place: r.get(6)?, offline: r.get(7)?, tags: vec![], suggestions: vec![], video: None, live: None,
         }))?;
         d.tags = self.con.prepare_cached("SELECT t.id,t.name FROM photo_tags x JOIN tags t ON t.id=x.tag_id WHERE x.photo_id=? ORDER BY t.key")?
             .query_map([id], |r| Ok(Named { id: r.get(0)?, name: r.get(1)?, n: 1 }))?.collect::<Result<_>>()?;
@@ -362,14 +371,21 @@ impl Db {
             Ok(Done { n, name })
         })
     }
-    /// Before a copy is deleted, the one that stays takes over its tags and dismissed suggestions; the deleted one keeps them too, in case it is restored.
+    /// Before a copy is deleted, the one that stays takes over its tags and dismissed suggestions, and how it is turned unless it is turned itself; the deleted one keeps them too, in case it is restored.
     /// Undoing an older step could take a tag from the copy that stays or give it to the deleted one, so those steps are forgotten.
     pub fn copy_tags(&mut self, pairs: &[(i64, i64)]) -> Result<()> {
         self.undo.clear();
         self.tx(|db| pairs.iter().try_for_each(|(from, to)| {
             db.con.prepare_cached("INSERT OR IGNORE INTO photo_tags SELECT ?2,tag_id FROM photo_tags WHERE photo_id=?1")?.execute([from, to])?;
-            db.con.prepare_cached("INSERT OR IGNORE INTO dismissed SELECT ?2,key FROM dismissed WHERE photo_id=?1")?.execute([from, to]).map(|_| ())
+            db.con.prepare_cached("INSERT OR IGNORE INTO dismissed SELECT ?2,key FROM dismissed WHERE photo_id=?1")?.execute([from, to])?;
+            db.con.prepare_cached("UPDATE photos SET turn=(SELECT turn FROM photos WHERE id=?1) WHERE id=?2 AND turn=0")?.execute([from, to]).map(|_| ())
         }))
+    }
+    /// Relative on purpose: fast clicks may arrive in any order and still add up.
+    pub fn turn(&mut self, id: i64, by: i64) -> Result<Done> {
+        let n = self.con.prepare_cached("UPDATE photos SET turn=(turn+?)&3 WHERE id=?")?.execute([by, id])?;
+        if n > 0 { self.remember(Undo::Turned(id, by)) }
+        Ok(Done { n, name: String::new() })
     }
     fn open_with(&self, ids: &[i64], key: &str) -> Result<Vec<(i64, String)>> {
         self.con.prepare_cached(&format!("SELECT s.photo_id,min(s.name) FROM suggestions s WHERE s.photo_id IN (SELECT value FROM json_each(?)) AND s.key=? AND {OPEN} GROUP BY s.photo_id"))?
@@ -392,11 +408,12 @@ impl Db {
     pub fn undo(&mut self) -> Result<Done> {
         let Some(op) = self.undo.pop() else { return Ok(Done { n: 0, name: String::new() }) };
         self.tx(|db| {
-            let n = match &op { Undo::Tagged(_, v) | Undo::Untagged(_, v) | Undo::Dismissed(_, v) => v.len() };
+            let n = match &op { Undo::Tagged(_, v) | Undo::Untagged(_, v) | Undo::Dismissed(_, v) => v.len(), Undo::Turned(..) => 1 };
             match op {
                 Undo::Tagged(t, ids) => for id in ids { db.con.prepare_cached("DELETE FROM photo_tags WHERE tag_id=? AND photo_id=?")?.execute([t, id])?; },
                 Undo::Untagged(t, ids) => for id in ids { db.con.prepare_cached("INSERT OR IGNORE INTO photo_tags VALUES(?,?)")?.execute([id, t])?; },
                 Undo::Dismissed(k, ids) => for id in ids { db.con.execute("DELETE FROM dismissed WHERE photo_id=? AND key=?", params![id, k])?; },
+                Undo::Turned(id, by) => { db.con.prepare_cached("UPDATE photos SET turn=(turn-?)&3 WHERE id=?")?.execute([by, id])?; }
             }
             Ok(Done { n, name: String::new() })
         })

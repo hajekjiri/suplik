@@ -5,6 +5,7 @@ import * as update from './update.js'
 import { fromN, idsN, isVideo, learn, length, mediaN, player, someN } from './video.js'
 import { copiesNote, drawDuplicates, focusDuplicate, showDuplicates } from './duplicates.js'
 import { zoomable } from './zoom.js'
+import { quarters, turnable } from './turn.js'
 
 const KINDS = [['folder', 'Podle složek'], ['pin', 'Podle místa'], ['calendar', 'Podle data']]
 const KIND_ICON = ['folder', 'pin', 'calendar']
@@ -334,7 +335,7 @@ function tagged(r, ids) {
   if (r.n) toast(`Štítek „${r.name}“ přidán${r.n > 1 ? ` (${someN(r.n, ids)})` : ''}.`, undo)
   else if (r.name) toast(`Štítek „${r.name}“ už tu je.`)
 }
-const undo = guard(async () => { const r = await call('undo'); if (r.n) toast('Vráceno zpět.'); await changed() })
+const undo = guard(async () => { await viewer?.turner.saved(); const r = await call('undo'); if (r.n) toast('Vráceno zpět.'); await changed(); await viewer?.turner.sync() })
 async function changed() { await refresh(); viewer?.panel.update() }
 
 function tagPanel(ids, onAdd = () => {}) {
@@ -402,7 +403,13 @@ function openViewer(i, ids = allIds()) {
   panel.after = s => { const it = isVideo(viewerPhoto()) ? 'Toto video' : 'Tato fotka'; tagTitle.textContent = s.tags.length ? `${it} má štítky` : `${it} zatím nemá štítek`; hintTitle.hidden = !s.suggestions.length; quickTitle.hidden = panel.quick.hidden }
   const facts = h('div.facts'), twin = h('div')
   info.append(h('h2', 'Štítky'), panel.form, tagTitle, panel.tags, hintTitle, panel.hints, quickTitle, panel.quick, twin, facts)
-  viewer = { ids, at: i, panel, stage, facts, twin, zoom: zoomable(stage) }
+  const zoom = zoomable(stage), turner = turnable({
+    save: id => call('turn', { id, n: 1 }), now: async id => (await call('details', { ids: [id] }))[0]?.v, failed: guard(async e => { await refresh(); throw e }),
+    begin: () => { zoom.reset(); if (viewer?.player) $('live')?.click() }, // the short video of a live photo makes way
+    version: (id, v) => { const d = details.get(id); if (d) { d.v = v; fill(tiles.get(id), d) } },
+    loaded: (id, v, ok, shown) => { if (ok) zoom.update(foto('thumb', id, v)); else if (!shown && !isVideo(id)) stage.append(h('div.msg', icon('photos'), 'Tenhle druh fotky tu neumím zobrazit.')) }
+  })
+  viewer = { ids, at: i, panel, stage, facts, twin, zoom, turner }
   document.activeElement?.blur() // the map underneath would keep taking the keys
   transition(tile?.firstChild, () => {
     $('viewer').replaceChildren(stage, info); $('viewer').hidden = false; document.body.classList.add('viewing')
@@ -410,13 +417,14 @@ function openViewer(i, ids = allIds()) {
   })
 }
 async function showPhoto(morph) {
-  const { stage, facts, ids, at, panel, zoom } = viewer, id = ids[at], clip = isVideo(id)
+  const { stage, facts, ids, at, panel, zoom, turner } = viewer, id = ids[at], clip = isVideo(id)
   viewer.player?.stop(); viewer.player = null; stage.classList.remove('dim')
   const btn = (bid, ic, label, to) => h('button.round', { id: bid, 'aria-label': label, title: label, disabled: to < 0 || to >= ids.length, onclick: () => move(to - at) }, icon(ic))
   const thumb = h('img', { alt: '', onerror: () => { thumb.style.visibility = 'hidden' } })
   if (morph) thumb.style.viewTransitionName = 'foto'
-  zoom.start()
-  stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), mode === 'map' ? 'Zpět na mapu' : 'Zpět'), btn('prev', 'left', 'Předchozí', at - 1), btn('next', 'right', 'Další', at + 1), ...(clip ? [] : zoom.controls))
+  zoom.start(); turner.stop()
+  const [lens, loupe] = zoom.controls
+  stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), mode === 'map' ? 'Zpět na mapu' : 'Zpět'), btn('prev', 'left', 'Předchozí', at - 1), btn('next', 'right', 'Další', at + 1), ...(clip ? [] : [h('div', { id: 'tools' }, turner.button, lens), loupe]))
   const known = details.get(id)
   if (known) thumb.src = foto('thumb', id, known.v)
   panel.update()
@@ -424,10 +432,10 @@ async function showPhoto(morph) {
   if (!viewer || viewerPhoto() !== id) return
   drawTwin(id)
   if (!d) { stage.append(h('div.msg', clip ? 'Tohle video už v počítači není.' : 'Tahle fotka už v počítači není.')); return }
+  turner.start(id, d.name, d.v, thumb, known && !d.offline)
   const load = () => {
     if (d.video) viewer.player = player(stage, id, { name: d.name, ms: d.video.ms, auto: d.offline, cloud: d.offline })
-    const img = h('img', { alt: d.name, src: foto('full', id, d.v) })
-    img.decode().then(() => { if (viewer && viewerPhoto() === id) { thumb.replaceWith(img); zoom.update(foto('thumb', id, d.v)) } }).catch(() => { if (viewer && viewerPhoto() === id && !known && !d.video) stage.append(h('div.msg', icon('photos'), 'Tenhle druh fotky tu neumím zobrazit.')) })
+    turner.load()
   }
   if (d.offline) { thumb.remove(); stage.append(h('div.msg', icon('cloud'), h('p', d.video ? 'Video je uložené jen v cloudu. Přehrání ho stáhne do počítače.' : 'Fotka je uložená jen v cloudu. Zobrazení ji stáhne do počítače.'), h('button.primary', { onclick: e => { e.target.closest('.msg').remove(); stage.prepend(thumb); load() } }, d.video ? 'Přehrát' : 'Zobrazit'))) } else load()
   if (d.live) stage.append(liveButton(d))
@@ -443,7 +451,7 @@ function liveButton(d) {
   const b = h('button.plain', { id: 'live', title: 'K téhle fotce telefon natočil i krátké video', onclick: () => {
     if (viewer.player) { viewer.player.stop(); viewer.player = null; return b.classList.remove('on') }
     b.classList.add('on'); viewer.zoom.reset()
-    viewer.player = player(viewer.stage, d.live, { auto: true, live: true, onend: failed => { b.classList.remove('on'); if (viewer) viewer.player = null; if (failed) toast('Video k téhle fotce tu přehrát neumím.') } })
+    viewer.player = player(viewer.stage, d.live, { auto: true, live: true, turn: quarters(d.v), onend: failed => { b.classList.remove('on'); if (viewer) viewer.player = null; if (failed) toast('Video k téhle fotce tu přehrát neumím.') } })
   } }, icon('live'), 'Živá fotka')
   return b
 }
@@ -461,7 +469,7 @@ function move(by) {
 }
 function closeViewer() {
   const id = viewerPhoto(), i = items.findIndex(r => r[0] === id)
-  viewer.player?.stop()
+  viewer.player?.stop(); viewer.turner.stop()
   if (i >= 0 && mode === 'grid') reveal(i)
   const img = viewer.stage.querySelector(':scope > img'), tile = mode === 'grid' && tiles.get(id)
   transition(viewer.zoom.enlarged() ? viewer.stage : img, () => { $('viewer').hidden = true; document.body.classList.remove('viewing'); $('viewer').replaceChildren(); viewer = null; if (tile) { tile.firstChild.style.viewTransitionName = 'foto'; tile.focus({ preventScroll: true }) } else if (mode === 'map') focusMap() })
@@ -617,17 +625,18 @@ function help() {
     h('button.second.replay', { onclick: () => { closeDialog(); setMode('grid', {}).then(startTour) } }, icon('search'), 'Ukázat, kde co je'),
     q('Jak přidám štítek?', 'Klikněte na fotku, vpravo napište slovo a stiskněte Přidat.', 'Když chcete popsat víc fotek najednou, najeďte na ně a klikněte na kolečko v rohu. Dole se objeví lišta, kde štítek přidáte všem.', 'Celou řadu fotek označíte rychle: označte první, podržte Shift a klikněte na poslední.'),
     q('Jak si fotku přiblížím?', 'Otevřete ji a vpravo nahoře klikněte na lupu. Jde to i kolečkem myši nebo dvojklikem na místo, které chcete vidět zblízka.', 'V malém okénku uvidíte, kterou část fotky si právě prohlížíte. Posunete se tažením fotky nebo rámečku v okénku. Celou fotku vrátíte křížkem.'),
+    q('Jak fotku otočím?', 'Otevřete ji a vpravo nahoře klikněte na tlačítko se šipkou do kruhu. Každé kliknutí ji otočí o čtvrt otáčky doprava a hned se to uloží.', 'Otočení uvidíte v Šuplíku, v jiných programech zůstane fotka, jak byla.'),
     q('Jak smažu fotku nebo video?', 'Otevřete je a vpravo dole klikněte na Smazat. Víc najednou nejdřív označte a pak klikněte na Smazat v dolní liště.', 'Přesunou se do Koše v počítači. Když je z něj obnovíte, vrátí se do Šuplíku i se štítky.'),
     q('Jak pustím video?', 'Videa jsou mezi fotkami podle data a mají v rohu trojúhelník a délku. Klikněte na video a potom na velké tlačítko uprostřed.', 'Když některé Šuplík přehrát neumí, nabídne tlačítko Otevřít v přehrávači a pustí ho v programu, který na videa máte v počítači.', 'Živé fotky z iPhonu mají nahoře tlačítko Živá fotka, kterým se rozhýbou.'),
     q('Co jsou duplicitní fotky?', 'Fotky, které máte v počítači víckrát a jsou úplně stejné. Najdu je sám a ukážu je vlevo pod položkou Duplicitní fotky.', 'U každé vyberu, která kopie zůstane, a ostatní jedním tlačítkem přesunete do Koše. Jedna zůstane vždycky a převezme i jejich štítky.', 'Kopie na jiném disku nebo v cloudu, třeba na OneDrivu, bývá záloha, proto ji ke smazání sám nenavrhuji.', 'Stejně hlídám i videa, která máte víckrát.'),
     q('Jak se dostanu ke starým fotkám?', 'Vpravo je časová osa s roky. Klikněte na rok nebo po ní táhněte myší.'),
-    q('Kde jsou fotky na mapě?', 'Nahoře přepněte z Fotky na Mapa. Kde mapa svítí nejvíc, tam je nejvíc fotek. Přibližte ji kolečkem myši nebo tlačítkem plus a místo světla uvidíte náhledy.', 'Když na místo kliknete, ukážu fotky odtud. Tlačítkem Zpět na mapu se vrátíte tam, kde jste byli.', 'Na mapě jsou jen fotky, které mají uloženou polohu. Ukládá ji hlavně telefon. Fotky uložené jen v cloudu se na mapě objeví, až budou v počítači.', 'Fotky zůstávají v počítači. Když mapu přiblížíte až k ulicím, stahuje se z internetu ze služby OpenFreeMap a ta vidí, jaké místo si prohlížíte. Bez internetu funguje mapa bez ulic.'),
+    q('Kde jsou fotky na mapě?', 'Nahoře přepněte z Fotky na Mapa. Kde mapa svítí nejvíc, tam je nejvíc fotek. Přibližte ji kolečkem myši nebo tlačítkem plus a místo světla uvidíte náhledy.', 'Když na místo kliknete, ukážu fotky odtud. Tlačítkem Zpět na mapu se vrátíte tam, kde jste byli.', 'Na mapě jsou jen fotky, které mají uloženou polohu. Ukládá ji hlavně telefon. Fotky uložené jen v cloudu se na mapě objeví, až budou v počítači.', 'Fotky zůstávají v počítači. Podrobnější mapa s cestami a ulicemi se stahuje z internetu ze služby OpenFreeMap, jakmile je na mapě vidět jen několik zemí nebo menší kus světa. Služba přitom vidí, jaké místo si prohlížíte. Bez internetu zůstane jednodušší mapa.'),
     q('Co jsou čárkované návrhy?', 'Štítky, které by se mohly hodit: název složky, místo a měsíc pořízení. Dokud návrh nepotvrdíte, nic se nepřidá.'),
     q('Stane se něco s mými fotkami a videi?', 'Bez vás ne. Šuplík je neupravuje ani nikam neposílá a do Koše dá jen to, co sami smažete. Štítky si ukládá zvlášť, takže je v jiných programech neuvidíte.'),
     q('Fotka nebo video se tu neukazuje', 'Podívejte se tlačítkem Složky, jestli tu složku prohledávám. Obrázky menší než 20 kB vynechávám, aby se sem nepletly ikonky.'),
     q('Přesunul jsem fotky jinam', 'To nevadí, štítky jim zůstanou. Fotky z odpojeného disku se vrátí, jakmile ho znovu připojíte.'),
     h('h3', 'Zkratky na klávesnici'),
-    h('dl', [['← →', 'předchozí a další'], ['Mezerník', 'přehrát a pozastavit video'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['+ −', 'přiblížit a oddálit fotku'], ['0', 'zobrazit celou fotku'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
+    h('dl', [['← →', 'předchozí a další'], ['Mezerník', 'přehrát a pozastavit video'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['+ −', 'přiblížit a oddálit fotku'], ['0', 'zobrazit celou fotku'], ['R', 'otočit fotku'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků nebo otočení'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
     h('h3', 'Verze'),
     h('div.item', h('span', `Šuplík ${state.version}`), h('button.plain', { onclick: checkNow }, 'Zjistit novou verzi')),
     h('label.item', h('input', { type: 'checkbox', checked: update.enabled(), onchange: e => { update.setEnabled(e.target.checked); drawSide(); autoUpdate() } }), h('span', 'Jednou denně se podívat na GitHub, jestli nevyšla nová verze. O vás ani o fotkách se nic neposílá.')),
@@ -678,6 +687,7 @@ addEventListener('keydown', e => {
   if (inInput && !(viewer && !e.target.value && e.key.startsWith('Arrow'))) return
   if (panel && /^[1-9]$/.test(e.key)) { const n = panel.quickNames[e.key - 1]; if (n) panel.add(n); return }
   if (panel && e.key.toLowerCase() === 't') { e.preventDefault(); panel.input.focus(); return }
+  if (viewer && !e.altKey && e.key.toLowerCase() === 'r') { e.preventDefault(); if (!e.repeat) viewer.turner.turn(); return }
   if ((e.key === 'Delete' || e.key === 'Backspace') && (viewer || selected.size)) { e.preventDefault(); askTrash(viewer ? [viewerPhoto()] : [...selected]); return }
   if (!viewer && mode === 'map') return
   if (!viewer && (e.key === 'PageDown' || e.key === 'PageUp')) { e.preventDefault(); $('scroller').scrollTop += (e.key === 'PageDown' ? 0.9 : -0.9) * $('scroller').clientHeight; return }
