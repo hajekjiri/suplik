@@ -4,6 +4,11 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- Mapa míst, kde fotky vznikly. Nahoře přepněte z Fotky na Mapa: z dálky uvidíte, kde jste fotili nejvíc, po přiblížení náhledy. Kliknutím na místo ukážete fotky odtud.
+- Na mapě platí i vybraný štítek nebo hledání. Mapa funguje bez internetu a nic o fotkách neposílá.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added

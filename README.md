@@ -9,6 +9,7 @@
 
 - **Najde fotky sám.** Projde celý počítač i připojené disky, nebo jen složky, které vyberete. Nové, přesunuté a smazané fotky pozná hned.
 - **Navrhuje štítky** podle složky, místa a měsíce focení. Místo pozná bez internetu a pojmenuje ho česky.
+- **Ukáže fotky na mapě.** Uvidíte, kde jste fotili nejvíc, a kliknutím na místo se dostanete k fotkám odtud. Mapa funguje bez internetu.
 - **Rychle najde i staré fotky.** Vpravo je časová osa s roky a měsíci, stačí kliknout nebo táhnout.
 - **Bez vás na fotky nesahá.** Neupravuje je a nikam je neposílá. Smaže jen to, co sami vyberete, a to do Koše. Štítky si ukládá zvlášť a každý den je zálohuje.
 - **Aktualizuje se jedním kliknutím.** Jednou denně se podívá na GitHub, jestli nevyšla nová verze. Nic o vás ani o fotkách přitom neposílá a v Nápovědě to jde vypnout.
@@ -37,16 +38,17 @@ Jádro je v Rustu, okno kreslí systémový prohlížeč přes [Tauri](https://t
 
 | Kde | Co |
 | --- | --- |
-| `ui/` | rozhraní: `app.js` (fotky a štítky), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
+| `ui/` | rozhraní: `app.js` (fotky a štítky), `map.js` a `geo.js` (mapa), `guide.js` (průvodce a prohlídka), `update.js` (kontrola nových verzí) |
 | `src-tauri/src/library.rs` | průchod disku a sledování změn |
 | `src-tauri/src/db.rs` | cache a štítky v SQLite |
 | `src-tauri/src/thumbs.rs` | náhledy |
 | `src-tauri/src/raw.rs` | hotový náhled a údaje ze souborů RAW |
-| `src-tauri/src/places.rs` | souřadnice na název města |
+| `src-tauri/src/places.rs` | souřadnice na název města, města pro mapu |
 | `src-tauri/src/update.rs` | stažení, ověření a výměna za novou verzi |
 | `src-tauri/src/rules.rs` | co je fotka, co se přeskakuje, návrh štítku podle složky |
 
 - **Cache.** Fotka se stejnou cestou, velikostí a časem se znovu nečte. Změny hlásí systém, pro jistotu se vše projde při spuštění a pak každých 30 minut.
+- **Mapa.** Podklad je v `ui/map.bin`, z internetu se nic nestahuje. Vyrábí ho `tools/make_map.py`, názvy měst jsou z `places.tsv`. Vybraná oblast je součást filtru v jádru.
 - **Přesuny.** Přesunutá fotka se pozná podle velikosti a času, takže jí štítky zůstanou.
 - **Vlákna.** Disk čtou čtyři vlákna ze společné fronty, víc jich průchod zpomaluje. Náhledy se dělají na všech jádrech.
 - **Cloud.** Fotky uložené jen v OneDrive nebo iCloudu se samy nestahují.
@@ -65,7 +67,7 @@ tools/build.sh dist/Suplik
 Testy:
 
 ```bash
-cd src-tauri && cargo test && node --test ../tools/test_update.mjs
+cd src-tauri && cargo test && node --test ../tools/test_update.mjs ../tools/test_map.mjs
 ```
 
 Rozhraní v prohlížeči na http://127.0.0.1:4173:
@@ -88,7 +90,7 @@ Podpisový klíč je v prostředí `release` jako tajný údaj `SIGNING_KEY`: 32
 
 ## Poděkování
 
-Místa: [GeoNames](https://www.geonames.org), CC BY 4.0. Ukázkové fotky: [raw.pixls.us](https://raw.pixls.us), CC0. 
+Místa: [GeoNames](https://www.geonames.org), CC BY 4.0. Mapa: [Natural Earth](https://www.naturalearthdata.com), volné dílo. Ukázkové fotky: [raw.pixls.us](https://raw.pixls.us), CC0. 
 
 ## Licence
 
