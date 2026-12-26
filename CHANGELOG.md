@@ -11,6 +11,7 @@ Všechny důležité změny Šuplíku. Formát vychází z [Keep a Changelog](ht
 - Mapa míst, kde fotky vznikly. Nahoře přepněte z Fotky na Mapa: z dálky uvidíte, kde jste fotili nejvíc, po přiblížení náhledy. Kliknutím na místo ukážete fotky odtud.
 - Na mapě platí i vybraný štítek nebo hledání.
 - Zblízka jsou na mapě ulice s názvy. Stahují se z internetu a jejich poskytovatel vidí, jaké místo si prohlížíte. Fotky zůstávají v počítači. Bez internetu funguje mapa bez ulic.
+- Otevřenou fotku si můžete přiblížit: lupou vpravo nahoře, kolečkem myši, dvěma prsty nebo dvojklikem. V malém okénku je vidět, kterou část fotky si právě prohlížíte.
 
 ### Changed
 

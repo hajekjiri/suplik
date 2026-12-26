@@ -191,9 +191,24 @@ kbd { font: 700 12px/1 ui-monospace, Consolas, monospace; min-width: 20px; paddi
 #stage { position: relative; overflow: hidden; display: grid; place-items: center; min-width: 0; min-height: 0; }
 #stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #stage .round { position: absolute; z-index: 2; width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; background: #000a; color: #fff; font-size: 20px; transition: transform .2s var(--spring), background .2s; }
-#stage .round:hover { background: #fff; color: #111; transform: scale(1.1); } #stage .round:disabled { opacity: .2; pointer-events: none; }
+#stage .round:hover:not(:disabled) { background: #fff; color: #111; transform: scale(1.1); } #stage .round:disabled { opacity: .2; cursor: default; }
 #prev { left: 18px; } #next { right: 18px; }
 #back { position: absolute; z-index: 2; top: 18px; left: 18px; background: #000a; color: #fff; } #back:hover { background: #fff; color: #111; }
+#stage { touch-action: none; } #stage > img { transform: var(--zoom); } #stage.glide > img { transition: transform .22s var(--ease); }
+#stage.zoomed { cursor: grab; } #stage.zoomed.held { cursor: grabbing; }
+#lens { top: 18px; right: 18px; } #lens[aria-expanded=true] { background: #fff; color: #111; }
+#loupe { position: absolute; z-index: 2; top: 84px; right: 18px; width: 240px; padding: 10px; display: grid; gap: 6px; border-radius: 16px; background: #0b1311e6; color: #fff; box-shadow: 0 0 0 1px #fff3, 0 6px 24px #0009; cursor: default; animation: fade .2s; }
+#stage:has(> .msg) :is(#lens, #loupe) { display: none; }
+/* The box around the small photo ends above the Next button even in the lowest window. */
+#loupe .room { height: clamp(88px, 50vh - 190px, 150px); margin-right: 36px; display: grid; place-items: center; }
+#loupe .plan { position: relative; overflow: hidden; border-radius: 4px; cursor: pointer; touch-action: none; }
+#stage #loupe img { position: static; display: block; object-fit: fill; }
+#loupe .frame { position: absolute; min-width: 10px; min-height: 10px; border: 2px solid var(--label); border-radius: 3px; box-shadow: 0 0 0 999px #0007; cursor: grab; } #loupe .frame:active { cursor: grabbing; }
+#stage.glide .frame { transition: all .22s var(--ease); }
+#loupe .row { display: flex; align-items: center; gap: 4px; } #loupe input { flex: 1; min-width: 0; height: 40px; margin: 0; accent-color: var(--label); cursor: pointer; }
+#loupe button { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; transition: background .18s; } #loupe button:hover { background: #fff3; } #loupe button:disabled { opacity: .3; background: none; cursor: default; }
+#loupe .shut { position: absolute; top: 6px; right: 6px; width: 36px; height: 36px; }
+#stage :is(.round, #loupe *):focus-visible { outline-color: #fff; }
 #stage .msg { color: #cfe0d9; text-align: center; padding: 30px; display: grid; justify-items: center; gap: 10px; }
 #info { background: var(--panel); padding: 22px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 #info h2 { font-size: 21px; } #info h3 { font-size: 15px; color: var(--soft); margin-top: 6px; }
@@ -255,7 +270,7 @@ dialog ul, dialog ol { margin: 0; padding-left: 22px; color: var(--soft); } dial
 dialog label.item { cursor: pointer; padding: 10px 14px; } dialog input[type=checkbox] { width: 22px; height: 22px; flex: none; accent-color: var(--main); }
 dialog small { color: var(--soft); }
 #toasts { position: fixed; z-index: 30; bottom: 26px; left: calc(50% + 140px); translate: -50% 0; display: grid; gap: 8px; justify-items: center; }
-.picking #toasts, .viewing #toasts { bottom: auto; top: 84px; } .viewing #toasts { left: calc(50% - 175px); }
+.picking #toasts, .viewing #toasts { bottom: auto; top: 84px; } .viewing #toasts { left: calc(50% - 175px); } .viewing:has(#loupe:not([hidden])) #toasts { top: auto; bottom: 12px; }
 .toast { display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 20px; min-height: 50px; border-radius: 25px; background: var(--ink); color: var(--bg); font-weight: 600; box-shadow: var(--lift); animation: rise .4s var(--spring); }
 .toast button { min-height: 36px; padding: 0 16px; border-radius: 18px; background: var(--label); color: var(--label-ink); font-weight: 700; }
 .toast { white-space: nowrap; } .toast span { padding-right: 10px; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; }

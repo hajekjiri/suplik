@@ -25,7 +25,7 @@ jobs:
       - name: JavaScript
         run: |
           for f in ui/*.js; do node --check "$f"; done
-          node --test tools/test_update.mjs tools/test_map.mjs tools/test_tiles.mjs
+          node --test tools/test_update.mjs tools/test_map.mjs tools/test_tiles.mjs tools/test_zoom.mjs
   test:
     name: Test (${{ matrix.name }})
     strategy:

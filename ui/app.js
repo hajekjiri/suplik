@@ -3,6 +3,7 @@ import { startGuide, startTour } from './guide.js'
 import { focusMap, openMap, setMap } from './map.js'
 import * as update from './update.js'
 import { copiesNote, drawDuplicates, focusDuplicate, showDuplicates } from './duplicates.js'
+import { zoomable } from './zoom.js'
 
 const KINDS = [['folder', 'Podle složek'], ['pin', 'Podle místa'], ['calendar', 'Podle data']]
 const KIND_ICON = ['folder', 'pin', 'calendar']
@@ -391,18 +392,20 @@ function openViewer(i, ids = allIds()) {
   panel.after = s => { tagTitle.textContent = s.tags.length ? 'Tato fotka má štítky' : 'Tato fotka zatím nemá štítek'; hintTitle.hidden = !s.suggestions.length; quickTitle.hidden = panel.quick.hidden }
   const facts = h('div.facts'), twin = h('div')
   info.append(h('h2', 'Štítky'), panel.form, tagTitle, panel.tags, hintTitle, panel.hints, quickTitle, panel.quick, twin, facts)
-  viewer = { ids, at: i, panel, stage, facts, twin }
+  viewer = { ids, at: i, panel, stage, facts, twin, zoom: zoomable(stage) }
+  document.activeElement?.blur() // the map underneath would keep taking the keys
   transition(tile?.firstChild, () => {
     $('viewer').replaceChildren(stage, info); $('viewer').hidden = false; document.body.classList.add('viewing')
     showPhoto(tile && !document.hidden)
   })
 }
 async function showPhoto(morph) {
-  const { stage, facts, ids, at, panel } = viewer, id = ids[at]
+  const { stage, facts, ids, at, panel, zoom } = viewer, id = ids[at]
   const btn = (bid, ic, label, to) => h('button.round', { id: bid, 'aria-label': label, title: label, disabled: to < 0 || to >= ids.length, onclick: () => move(to - at) }, icon(ic))
   const thumb = h('img', { alt: '' })
   if (morph) thumb.style.viewTransitionName = 'foto'
-  stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), mode === 'map' ? 'Zpět na mapu' : 'Zpět na fotky'), btn('prev', 'left', 'Předchozí fotka', at - 1), btn('next', 'right', 'Další fotka', at + 1))
+  zoom.start()
+  stage.replaceChildren(thumb, h('button.plain', { id: 'back', onclick: closeViewer }, icon('back'), mode === 'map' ? 'Zpět na mapu' : 'Zpět na fotky'), btn('prev', 'left', 'Předchozí fotka', at - 1), btn('next', 'right', 'Další fotka', at + 1), ...zoom.controls)
   const known = details.get(id)
   if (known) thumb.src = foto('thumb', id, known.v)
   panel.update()
@@ -412,7 +415,7 @@ async function showPhoto(morph) {
   if (!d) { stage.append(h('div.msg', 'Tahle fotka už v počítači není.')); return }
   const load = () => {
     const img = h('img', { alt: d.name, src: foto('full', id, d.v) })
-    img.decode().then(() => { if (viewer && viewerPhoto() === id) thumb.replaceWith(img) }).catch(() => { if (viewer && viewerPhoto() === id && !known) stage.append(h('div.msg', icon('photos'), 'Tenhle druh fotky tu neumím zobrazit.')) })
+    img.decode().then(() => { if (viewer && viewerPhoto() === id) { thumb.replaceWith(img); zoom.update(foto('thumb', id, d.v)) } }).catch(() => { if (viewer && viewerPhoto() === id && !known) stage.append(h('div.msg', icon('photos'), 'Tenhle druh fotky tu neumím zobrazit.')) })
   }
   if (d.offline) { thumb.remove(); stage.append(h('div.msg', icon('cloud'), h('p', 'Fotka je uložená jen v cloudu. Zobrazení ji stáhne do počítače.'), h('button.primary', { onclick: e => { e.target.closest('.msg').remove(); stage.prepend(thumb); load() } }, 'Zobrazit'))) } else load()
   const date = new Date(d.sort * 1000).toLocaleDateString('cs', { day: 'numeric', month: 'long', year: 'numeric', timeZone: d.taken ? 'UTC' : undefined }) // photos carry local time, files an exact moment
@@ -437,8 +440,8 @@ function move(by) {
 function closeViewer() {
   const id = viewerPhoto(), i = items.findIndex(r => r[0] === id)
   if (i >= 0 && mode === 'grid') reveal(i)
-  const img = viewer.stage.querySelector('img'), tile = mode === 'grid' && tiles.get(id)
-  transition(img, () => { $('viewer').hidden = true; document.body.classList.remove('viewing'); $('viewer').replaceChildren(); viewer = null; if (tile) { tile.firstChild.style.viewTransitionName = 'foto'; tile.focus({ preventScroll: true }) } else if (mode === 'map') focusMap() })
+  const img = viewer.stage.querySelector(':scope > img'), tile = mode === 'grid' && tiles.get(id)
+  transition(viewer.zoom.enlarged() ? viewer.stage : img, () => { $('viewer').hidden = true; document.body.classList.remove('viewing'); $('viewer').replaceChildren(); viewer = null; if (tile) { tile.firstChild.style.viewTransitionName = 'foto'; tile.focus({ preventScroll: true }) } else if (mode === 'map') focusMap() })
 }
 function reveal(i) {
   const r = rows.find(r => i >= r.from && i < r.to), s = $('scroller')
@@ -585,6 +588,7 @@ function help() {
     h('button.primary.replay', { onclick: () => { closeDialog(); guide(true) } }, icon('play'), 'Pustit průvodce znovu'),
     h('button.second.replay', { onclick: () => { closeDialog(); setMode('grid', {}).then(startTour) } }, icon('search'), 'Ukázat, kde co je'),
     q('Jak přidám štítek?', 'Klikněte na fotku, vpravo napište slovo a stiskněte Přidat.', 'Když chcete popsat víc fotek najednou, najeďte na ně a klikněte na kolečko v rohu. Dole se objeví lišta, kde štítek přidáte všem.', 'Celou řadu fotek označíte rychle: označte první, podržte Shift a klikněte na poslední.'),
+    q('Jak si fotku přiblížím?', 'Otevřete ji a vpravo nahoře klikněte na lupu. Jde to i kolečkem myši nebo dvojklikem na místo, které chcete vidět zblízka.', 'V malém okénku uvidíte, kterou část fotky si právě prohlížíte. Posunete se tažením fotky nebo rámečku v okénku. Celou fotku vrátíte křížkem.'),
     q('Jak smažu fotku?', 'Otevřete ji a vpravo dole klikněte na Smazat fotku. Víc fotek najednou nejdřív označte a pak klikněte na Smazat v dolní liště.', 'Fotky se přesunou do Koše v počítači. Když je z něj obnovíte, vrátí se do Šuplíku i se štítky.'),
     q('Co jsou duplicitní fotky?', 'Fotky, které máte v počítači víckrát a jsou úplně stejné. Najdu je sám a ukážu je vlevo pod položkou Duplicitní fotky.', 'U každé vyberu, která kopie zůstane, a ostatní jedním tlačítkem přesunete do Koše. Jedna zůstane vždycky a převezme i jejich štítky.', 'Kopie na jiném disku nebo v cloudu, třeba na OneDrivu, bývá záloha, proto ji ke smazání sám nenavrhuji.'),
     q('Jak se dostanu ke starým fotkám?', 'Vpravo je časová osa s roky. Klikněte na rok nebo po ní táhněte myší.'),
@@ -594,7 +598,7 @@ function help() {
     q('Fotka se tu neukazuje', 'Podívejte se tlačítkem Složky, jestli její složku prohledávám. Obrázky menší než 20 kB vynechávám, aby se sem nepletly ikonky.'),
     q('Přesunul jsem fotky jinam', 'To nevadí, štítky jim zůstanou. Fotky z odpojeného disku se vrátí, jakmile ho znovu připojíte.'),
     h('h3', 'Zkratky na klávesnici'),
-    h('dl', [['← →', 'předchozí a další fotka'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
+    h('dl', [['← →', 'předchozí a další fotka'], ['1 – 9', 'přidat naposledy použitý štítek'], ['T', 'psát štítek'], ['+ −', 'přiblížit a oddálit fotku'], ['0', 'zobrazit celou fotku'], ['Shift', 'označit celou řadu fotek'], ['Delete', 'smazat do Koše'], [key + ' Z', 'vrátit poslední změnu štítků'], [key + ' F', 'hledat'], ['Esc', 'zavřít']].flatMap(([k, v]) => [h('dt', h('kbd', k)), h('dd', v)])),
     h('h3', 'Verze'),
     h('div.item', h('span', `Šuplík ${state.version}`), h('button.plain', { onclick: checkNow }, 'Zjistit novou verzi')),
     h('label.item', h('input', { type: 'checkbox', checked: update.enabled(), onchange: e => { update.setEnabled(e.target.checked); drawSide(); autoUpdate() } }), h('span', 'Jednou denně se podívat na GitHub, jestli nevyšla nová verze. O vás ani o fotkách se nic neposílá.')),
@@ -627,6 +631,7 @@ new ResizeObserver(() => { if (state) layout() }).observe($('scroller'))
 addEventListener('keydown', e => {
   if ($('dialog').open || !$('guide').hidden || !$('tour').hidden) return
   const panel = viewer?.panel ?? selPanel, inInput = e.target.matches('input:not([type=range])')
+  if (viewer?.zoom.key(e, inInput)) return e.preventDefault()
   if (cmdKey(e)) {
     const k = e.key.toLowerCase()
     if (k === 'f' && !viewer) { e.preventDefault(); $('search').select() }
@@ -636,7 +641,7 @@ addEventListener('keydown', e => {
   }
   if (e.key === 'Escape') {
     if (inInput && e.target.value) { e.target.value = ''; e.target.dispatchEvent(new Event('input')) }
-    else if (viewer) closeViewer()
+    else if (viewer) { if (!viewer.zoom.reset()) closeViewer() }
     else if (selected.size) { selected.clear(); selectionChanged() }
     else if (filter.area.length) toMap()
     return
